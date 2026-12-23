@@ -1,0 +1,42 @@
+{
+  "name": "sky-dominance",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SKY DOMINANCE — Photorealistic 3D Fighter Jet Browser & Android Game built with Three.js, TypeScript, GLSL, Web Audio, and Capacitor.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "assets:pbr": "python3 blender/scripts/build_pbr_textures.py",
+    "assets:models": "python3 blender/scripts/build_aircraft_glb.py && python3 blender/scripts/build_hangar_glb.py",
+    "assets:audio": "python3 blender/scripts/build_orchestral_audio.py",
+    "assets:all": "npm run assets:pbr && npm run assets:models && npm run assets:audio",
+    "cap:sync": "npm run build && npx cap sync android",
+    "cap:open": "npx cap open android",
+    "android:debug": "npm run cap:sync && cd android && ./gradlew assembleDebug",
+    "android:bundle": "npm run cap:sync && cd android && ./gradlew bundleRelease",
+    "test:unit": "vitest run"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.2.0",
+    "@capacitor/app": "^7.0.1",
+    "@capacitor/core": "^7.2.0",
+    "@capacitor/haptics": "^7.0.1",
+    "@capacitor/preferences": "^7.0.1",
+    "@capacitor/screen-orientation": "^7.0.1",
+    "@capacitor/splash-screen": "^7.0.1",
+    "@capacitor/status-bar": "^7.0.1",
+    "gsap": "^3.12.7",
+    "three": "^0.175.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^7.2.0",
+    "@types/three": "^0.175.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2",
+    "vitest": "^3.1.1"
+  }
+}

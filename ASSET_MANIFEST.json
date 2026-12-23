@@ -1,0 +1,72 @@
+{
+  "project": "SKY DOMINANCE",
+  "version": "1.3.0",
+  "aircraftModels": [
+    { "id": "f22", "file": "public/assets/models/aircraft/f22-raptor.glb", "format": "glTF 2.0 Binary (GLB, 4K PBR, CC BY-NC-SA 4.0 by bohmerang)" },
+    { "id": "rafale", "file": "public/assets/models/aircraft/rafale.glb", "format": "glTF 2.0 Binary (GLB, PBR converted from SpecGloss, CC BY-NC-SA 4.0 by OUTPISTON)" },
+    { "id": "su57", "file": "public/assets/models/aircraft/su57.glb", "format": "glTF 2.0 Binary (GLB, 2K PBR, CC BY 4.0 by andertan)" },
+    { "id": "f35", "file": "public/assets/models/aircraft/f35.glb", "format": "glTF 2.0 Binary (GLB, 4K PBR, CC BY-NC-SA 4.0 by bohmerang)" },
+    { "id": "tejas", "file": "public/assets/models/aircraft/tejas.glb", "format": "glTF 2.0 Binary (GLB, 4K PBR, CC BY 4.0 by dimal965)" },
+    { "id": "su30mki", "file": "public/assets/models/aircraft/su30mki.glb", "format": "glTF 2.0 Binary (GLB, 1K PBR, CC BY 4.0 by andertan)" }
+  ],
+  "environmentProps": [
+    { "id": "hangar", "file": "public/assets/models/hangar/hangar.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "pine_tree_01", "file": "public/assets/models/props/pine_tree_01/pine_tree_01.glb", "format": "glTF 2.0 Binary (CC0 Poly Haven bark/twig textures)" },
+    { "id": "fir_tree_01", "file": "public/assets/models/props/fir_tree_01/fir_tree_01.glb", "format": "glTF 2.0 Binary (CC0 Poly Haven bark/twig textures)" },
+    { "id": "boulder_01", "file": "public/assets/models/props/boulder_01/boulder_lod.glb", "format": "glTF 2.0 Binary (1280 tris, CC0 Poly Haven textures)" }
+  ],
+  "realWorldTerrain": {
+    "manifest": "public/assets/terrain/dem_manifest.json",
+    "biomes": ["himalayan_skies", "desert_storm", "pacific_horizon", "emerald_valley", "thunder_skies", "midnight_city"],
+    "filesPerBiome": ["<id>_dem.png (1024x1024 RG16)", "<id>_ortho.jpg (2048x2048)", "<id>_meta.json"]
+  },
+  "hdrEnvironments": [
+    "public/assets/hdri/clear_sky.hdr",
+    "public/assets/hdri/sunrise_sky.hdr",
+    "public/assets/hdri/sunset_sky.hdr",
+    "public/assets/hdri/storm_sky.hdr",
+    "public/assets/hdri/night_sky.hdr",
+    "public/assets/hdri/hangar_interior.hdr"
+  ],
+  "pbrMaterials": {
+    "tiers": ["1k", "2k"],
+    "materials": [
+      "rock",
+      "snow",
+      "grass",
+      "forest_floor",
+      "runway_asphalt",
+      "hangar_concrete",
+      "pine_bark",
+      "industrial_steel",
+      "desert_sand",
+      "ocean_wave",
+      "water_droplets",
+      "building_facade"
+    ],
+    "mapsPerMaterial": ["albedo.jpg", "normal.png", "roughness.png", "metallic.png", "ao.png"]
+  },
+  "artwork": {
+    "keyArt": "public/assets/art/key_art.jpg",
+    "loadingBackground": "public/assets/art/loading_bg.jpg",
+    "splashBackground": "public/assets/art/splash_bg.jpg",
+    "appIcon": "public/assets/art/app_icon.png",
+    "wordmarkSvg": "public/assets/art/wordmark.svg",
+    "wordmarkPng": "public/assets/art/wordmark.png"
+  },
+  "environmentThumbnails": [
+    "public/assets/environments/himalayan_skies.jpg",
+    "public/assets/environments/desert_storm.jpg",
+    "public/assets/environments/pacific_horizon.jpg",
+    "public/assets/environments/midnight_city.jpg",
+    "public/assets/environments/emerald_valley.jpg",
+    "public/assets/environments/thunder_skies.jpg"
+  ],
+  "audio": {
+    "orchestralTheme": "public/assets/audio/sky_dominance_theme.wav",
+    "thunderCrack": "public/assets/audio/thunder_crack.wav"
+  },
+  "video": {
+    "cinematicIntro": "public/assets/video/intro.mp4"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "width": 1024,
+  "height": 1024,
+  "worldSpanM": 15400.0,
+  "rawMinM": -183.32,
+  "rawMaxM": 417.38,
+  "targetReliefM": 260.0,
+  "airfieldBaseM": 12.0,
+  "seaLevelOffset": -2.0,
+  "attribution": "AWS Mapzen Terrarium DEM + Sentinel-2 Cloudless (CC BY 4.0 by EOX IT Services GmbH)"
+}

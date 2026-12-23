@@ -1,0 +1,36 @@
+# Dependencies & Web Build Artifacts
+node_modules/
+dist/
+.vite/
+
+# OS & Editor Artifacts
+.DS_Store
+**/.DS_Store
+*.log
+.env
+.env.*
+Thumbs.db
+
+# Unused Raw Source Video Drafts (active asset lives at public/assets/video/intro.mp4)
+videos/
+
+# Python Cache
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Capacitor & Android Build Artifacts (regenerated via npm run cap:sync / Gradle)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore

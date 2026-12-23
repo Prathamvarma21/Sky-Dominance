@@ -1,0 +1,11 @@
+{
+  "width": 1024,
+  "height": 1024,
+  "worldSpanM": 15400.0,
+  "rawMinM": 586.58,
+  "rawMaxM": 2545.21,
+  "targetReliefM": 880.0,
+  "airfieldBaseM": 32.0,
+  "seaLevelOffset": 0.0,
+  "attribution": "AWS Mapzen Terrarium DEM + USGS National Map Imagery (Public Domain)"
+}

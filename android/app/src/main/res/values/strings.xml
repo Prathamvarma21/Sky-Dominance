@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SKY DOMINANCE</string>
+    <string name="title_activity_main">SKY DOMINANCE</string>
+    <string name="package_name">com.krafix.skydominance</string>
+    <string name="custom_url_scheme">com.krafix.skydominance</string>
+</resources>

@@ -1,0 +1,18 @@
+{
+  "name": "SKY DOMINANCE",
+  "short_name": "SKY DOMINANCE",
+  "description": "RULE THE SKIES — AAA 3D Fighter Jet Browser & Android Game",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#080D14",
+  "theme_color": "#080D14",
+  "icons": [
+    {
+      "src": "./assets/art/app_icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

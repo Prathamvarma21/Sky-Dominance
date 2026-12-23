@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3000 620" width="3000" height="620">
+  <defs>
+    <linearGradient id="metalText" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="46%" stop-color="#E2E8F0" />
+      <stop offset="52%" stop-color="#94A3B8" />
+      <stop offset="100%" stop-color="#F1F5F9" />
+    </linearGradient>
+    <linearGradient id="accentRule" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#43B8FF" stop-opacity="0" />
+      <stop offset="18%" stop-color="#43B8FF" stop-opacity="1" />
+      <stop offset="82%" stop-color="#E2E8F0" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#E2E8F0" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <rect width="3000" height="620" fill="none" />
+  <text
+    x="1500"
+    y="325"
+    text-anchor="middle"
+    fill="url(#metalText)"
+    font-family="'DIN Condensed', 'Arial Narrow', 'Impact', 'Helvetica Neue', sans-serif"
+    font-weight="800"
+    font-size="292"
+    letter-spacing="28"
+  >SKY DOMINANCE</text>
+  <rect x="420" y="392" width="2160" height="6" fill="url(#accentRule)" />
+  <text
+    x="1500"
+    y="505"
+    text-anchor="middle"
+    fill="#CBD5E1"
+    font-family="'DIN Alternate', 'Helvetica Neue', 'Arial', sans-serif"
+    font-weight="600"
+    font-size="76"
+    letter-spacing="54"
+  >RULE THE SKIES</text>
+</svg>

@@ -1,0 +1,68 @@
+{
+  "himalayan_skies": {
+    "width": 1024,
+    "height": 1024,
+    "worldSpanM": 15400.0,
+    "rawMinM": 2116.0,
+    "rawMaxM": 4777.0,
+    "targetReliefM": 1480.0,
+    "airfieldBaseM": 48.0,
+    "seaLevelOffset": 0.0,
+    "attribution": "AWS Mapzen Terrarium DEM + Sentinel-2 Cloudless (CC BY 4.0 by EOX IT Services GmbH)"
+  },
+  "desert_storm": {
+    "width": 1024,
+    "height": 1024,
+    "worldSpanM": 15400.0,
+    "rawMinM": 586.58,
+    "rawMaxM": 2545.21,
+    "targetReliefM": 880.0,
+    "airfieldBaseM": 32.0,
+    "seaLevelOffset": 0.0,
+    "attribution": "AWS Mapzen Terrarium DEM + USGS National Map Imagery (Public Domain)"
+  },
+  "pacific_horizon": {
+    "width": 1024,
+    "height": 1024,
+    "worldSpanM": 15400.0,
+    "rawMinM": -1676.4,
+    "rawMaxM": 1344.07,
+    "targetReliefM": 640.0,
+    "airfieldBaseM": 14.0,
+    "seaLevelOffset": 0.0,
+    "attribution": "AWS Mapzen Terrarium DEM + Sentinel-2 Cloudless (CC BY 4.0 by EOX IT Services GmbH)"
+  },
+  "emerald_valley": {
+    "width": 1024,
+    "height": 1024,
+    "worldSpanM": 15400.0,
+    "rawMinM": 1124.54,
+    "rawMaxM": 3226.38,
+    "targetReliefM": 1120.0,
+    "airfieldBaseM": 34.0,
+    "seaLevelOffset": 0.0,
+    "attribution": "AWS Mapzen Terrarium DEM + Sentinel-2 Cloudless (CC BY 4.0 by EOX IT Services GmbH)"
+  },
+  "thunder_skies": {
+    "width": 1024,
+    "height": 1024,
+    "worldSpanM": 15400.0,
+    "rawMinM": -185.73,
+    "rawMaxM": 1976.63,
+    "targetReliefM": 1080.0,
+    "airfieldBaseM": 44.0,
+    "seaLevelOffset": -2.0,
+    "attribution": "AWS Mapzen Terrarium DEM + Sentinel-2 Cloudless (CC BY 4.0 by EOX IT Services GmbH)"
+  },
+  "midnight_city": {
+    "width": 1024,
+    "height": 1024,
+    "worldSpanM": 15400.0,
+    "rawMinM": -183.32,
+    "rawMaxM": 417.38,
+    "targetReliefM": 260.0,
+    "airfieldBaseM": 12.0,
+    "seaLevelOffset": -2.0,
+    "attribution": "AWS Mapzen Terrarium DEM + Sentinel-2 Cloudless (CC BY 4.0 by EOX IT Services GmbH)"
+  }
+}
