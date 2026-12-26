@@ -41,6 +41,17 @@ All 6 tactical aircraft use Sketchfab glTF 2.0 `.glb` exterior assets with full 
 
 *(Important Notice: Because `f22-raptor.glb`, `f35.glb`, and `rafale.glb` carry **CC BY-NC-SA 4.0** licenses, they are restricted to personal / non-commercial use unless replaced with CC-BY or original assets before commercial distribution.)*
 
+## 2B. User-Supplied 3D World, Infrastructure, Vessel & Boss GLBs (23 Assets)
+The 23 standardized `.glb` files below were supplied manually by the user into the workspace and processed cleanly via `blender/scripts/prepare_world_glbs.py` into `public/assets/models/{aircraft,airports,hangars,vehicles,ships,buildings,bosses}/`:
+- **Aircraft / Helicopters / Drones**: `aeroplane.glb`, `atlas_h400_loadmaster.glb`, `c18a_skylord_transport.glb`, `seahawk_helicopter.glb`, `ucav_drone.glb`
+- **Airports & Hangars**: `airport_terminal.glb`, `control_tower.glb`, `runway_light.glb`, `military_hangar.glb`
+- **Ships**: `aircraft_carrier.glb`, `cargo_ship.glb`, `coast_guard_vessel.glb`
+- **Vehicles & Street Furniture**: `service_vehicles_pack.glb`, `street_lights.glb`
+- **Buildings & Industrial Landmarks**: `bridge.glb`, `industrial_factory.glb`, `lighthouse.glb`, `oil_rig.glb`, `radar_dish.glb`, `residential_block.glb`, `skyscraper_pack.glb`, `telecom_tower.glb`
+- **Bosses**: `boeing_b17g_flying_fortress.glb` (converted from `KHR_materials_pbrSpecularGlossiness` to standard `metallicRoughness` PBR)
+
+*(Attribution / Commercial Review Note: Because these 23 files were imported as standalone `.glb` binaries without bundled Sketchfab author/license metadata text, verify each original Sketchfab author license before publishing commercially.)*
+
 ## 3. Artwork, Video, Audio & Dependencies
 - Key art, loading backdrop, splash backdrop, app icon, 6 environment concept thumbnails, and `intro.mp4`: Project-specific generated and user-supplied assets.
 - `sky_dominance_theme.wav` and `thunder_crack.wav`: Original synthesized audio (`blender/scripts/build_orchestral_audio.py`), alongside real-time Web Audio API synthesis (`src/audio/AudioManager.ts`).

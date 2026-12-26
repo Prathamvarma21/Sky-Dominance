@@ -1,6 +1,6 @@
 {
   "project": "SKY DOMINANCE",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "aircraftModels": [
     { "id": "f22", "file": "public/assets/models/aircraft/f22-raptor.glb", "format": "glTF 2.0 Binary (GLB, 4K PBR, CC BY-NC-SA 4.0 by bohmerang)" },
     { "id": "rafale", "file": "public/assets/models/aircraft/rafale.glb", "format": "glTF 2.0 Binary (GLB, PBR converted from SpecGloss, CC BY-NC-SA 4.0 by OUTPISTON)" },
@@ -11,6 +11,29 @@
   ],
   "environmentProps": [
     { "id": "hangar", "file": "public/assets/models/hangar/hangar.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "military_hangar", "file": "public/assets/models/hangars/military_hangar.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "airport_terminal", "file": "public/assets/models/airports/airport_terminal.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "control_tower", "file": "public/assets/models/airports/control_tower.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "runway_light", "file": "public/assets/models/airports/runway_light.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "aircraft_carrier", "file": "public/assets/models/ships/aircraft_carrier.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "cargo_ship", "file": "public/assets/models/ships/cargo_ship.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "coast_guard_vessel", "file": "public/assets/models/ships/coast_guard_vessel.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "aeroplane", "file": "public/assets/models/aircraft/aeroplane.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "atlas_h400_loadmaster", "file": "public/assets/models/aircraft/atlas_h400_loadmaster.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "c18a_skylord_transport", "file": "public/assets/models/aircraft/c18a_skylord_transport.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "seahawk_helicopter", "file": "public/assets/models/aircraft/seahawk_helicopter.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "ucav_drone", "file": "public/assets/models/aircraft/ucav_drone.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "boeing_b17g_flying_fortress", "file": "public/assets/models/bosses/boeing_b17g_flying_fortress.glb", "format": "glTF 2.0 Binary (GLB, PBR metallicRoughness converted)" },
+    { "id": "skyscraper_pack", "file": "public/assets/models/buildings/skyscraper_pack.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "residential_block", "file": "public/assets/models/buildings/residential_block.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "industrial_factory", "file": "public/assets/models/buildings/industrial_factory.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "bridge", "file": "public/assets/models/buildings/bridge.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "oil_rig", "file": "public/assets/models/buildings/oil_rig.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "lighthouse", "file": "public/assets/models/buildings/lighthouse.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "telecom_tower", "file": "public/assets/models/buildings/telecom_tower.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "radar_dish", "file": "public/assets/models/buildings/radar_dish.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "service_vehicles_pack", "file": "public/assets/models/vehicles/service_vehicles_pack.glb", "format": "glTF 2.0 Binary (GLB)" },
+    { "id": "street_lights", "file": "public/assets/models/vehicles/street_lights.glb", "format": "glTF 2.0 Binary (GLB)" },
     { "id": "pine_tree_01", "file": "public/assets/models/props/pine_tree_01/pine_tree_01.glb", "format": "glTF 2.0 Binary (CC0 Poly Haven bark/twig textures)" },
     { "id": "fir_tree_01", "file": "public/assets/models/props/fir_tree_01/fir_tree_01.glb", "format": "glTF 2.0 Binary (CC0 Poly Haven bark/twig textures)" },
     { "id": "boulder_01", "file": "public/assets/models/props/boulder_01/boulder_lod.glb", "format": "glTF 2.0 Binary (1280 tris, CC0 Poly Haven textures)" }
@@ -54,6 +77,15 @@
     "wordmarkSvg": "public/assets/art/wordmark.svg",
     "wordmarkPng": "public/assets/art/wordmark.png"
   },
+  "campaignThumbnails": [
+    "public/assets/campaign/first_wings.jpg",
+    "public/assets/campaign/valley_run.jpg",
+    "public/assets/campaign/steel_horizon.jpg",
+    "public/assets/campaign/midnight_run.jpg",
+    "public/assets/campaign/thunder_strike.jpg",
+    "public/assets/campaign/leviathan.jpg",
+    "public/assets/campaign/sky_dominance.jpg"
+  ],
   "environmentThumbnails": [
     "public/assets/environments/himalayan_skies.jpg",
     "public/assets/environments/desert_storm.jpg",

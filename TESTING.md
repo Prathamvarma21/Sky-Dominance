@@ -13,12 +13,13 @@ npm run preview
 ```
 Open `http://localhost:4173` in Chrome/Safari/Edge. Verify:
 1. Cinematic intro video (`intro.mp4`) plays cleanly while essential assets preload (`100%`).
-2. Click/tap anywhere (or press `Space`/`Enter`) to transition smoothly into the live 3D Hangar scene with the F-22 Raptor rendered under industrial lighting.
-3. All Main Menu actions (`Play`, `Campaign`, `Free Flight`, `Aircraft Hangar`, `Challenges`, `Settings`) navigate cleanly, and mobile browsers switch into horizontal-friendly layout (`Switch to Horizontal` prompt when opened in portrait).
-4. In **Aircraft Hangar**, drag to orbit, pinch/scroll to zoom, and switch across all 6 aircraft models.
-5. In **Free Flight** / **Campaign Mission 01**:
+2. Click/tap anywhere (or press `Space`/`Enter`) to transition smoothly into the live 3D Hangar scene with the starter aircraft rendered under industrial lighting.
+3. All Main Menu actions (`Play`, `Campaign`, `Game Modes`, `World Map`, `Aircraft Hangar`, `Challenges`, `Settings`) navigate cleanly, and mobile browsers switch into horizontal-friendly layout (`Switch to Horizontal` prompt when opened in portrait).
+4. In **Aircraft Hangar**, drag to orbit, pinch/scroll to zoom, toggle **DEV TESTING MODE (UNLOCK ALL)** or progress through **Operation Broken Horizon (30 Missions)**, switch across all 6 aircraft models, **10 liveries per jet**, and cosmetic wingtip trails/badges.
+5. In **Campaign Briefing / Free Flight / 7 Game Modes / 15 Challenges**:
+   - Inspect Mission Briefing cards, radio dispatch, rewards (`100/200/350 CR` + `+150 CR` first-clear + `+500 CR` boss bonus), and deploy.
    - Press `W/S` (pitch), `A/D` (roll), `Q/E` (yaw), `Shift/Ctrl` (throttle), `B` (boost), `Space` (pulse), `G` (landing gear), `C` (cycle all 5 camera modes), `R` (reset aircraft), `Esc` (pause).
-   - Switch Weather in the top-right HUD pill (`Clear`, `Sunrise`, `Sunset`, `Overcast`, `Fog`, `Rain`, `Thunderstorm`, `Night`) to observe gradual atmospheric transitions, volumetric clouds, lightning flashes, and rain particles.
+   - Test **Photo Mode Studio** (`Game Modes -> Photo Mode`): freeze flight, adjust FOV/Exposure, switch unlocked CSS photo filters, hide UI, and capture real HD PNG screenshots.
    - Enable **Developer Perf Overlay** in Settings to verify real-time FPS, frame time, draw calls, triangle counts, and render scale.
 
 ## 3. Physical Android Device Testing
