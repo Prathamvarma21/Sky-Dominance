@@ -67,8 +67,12 @@ float sampleCloudDensity(vec3 absPos) {
 
   float baseShape = fbm(sampleP);
   float threshold = 1.0 - clamp(uCloudCoverage, 0.08, 0.94) * 0.62;
-  float d = smoothstep(threshold, threshold + 0.24, baseShape) * heightProfile;
+  float d = smoothstep(threshold, threshold + 0.34, baseShape) * heightProfile;
   return d * uCloudDensity * 1.35;
+}
+
+float interleavedGradientNoise(vec2 screenPos) {
+  return fract(52.9829189 * fract(dot(screenPos, vec2(0.06711056, 0.00583715))));
 }
 
 float hgPhase(float cosTheta, float g) {
@@ -99,7 +103,7 @@ void main() {
   int steps = clamp(uMaxSteps, 6, 16);
   float stepLen = marchDist / float(steps);
 
-  float jitter = hash31(rayDir * 412.7 + fract(uTime));
+  float jitter = interleavedGradientNoise(gl_FragCoord.xy);
   float t = tMin + stepLen * jitter;
 
   vec3 L = normalize(uSunDirection);

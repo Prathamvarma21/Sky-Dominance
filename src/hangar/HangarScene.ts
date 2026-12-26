@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { AircraftAssetManager, LoadedAircraftRig } from '../aircraft/AircraftAssetManager.ts';
 import { AIRCRAFT_CATALOG } from '../config/aircraftCatalog.ts';
-import type { AssetManager } from '../core/AssetManager.ts';
+import { normalizeWorldGLB, type AssetManager } from '../core/AssetManager.ts';
 import type { RenderingEngine } from '../core/RenderingEngine.ts';
 import type { AircraftId } from '../types/aircraft.ts';
 import type { GraphicsSettings } from '../types/settings.ts';
@@ -147,6 +147,10 @@ export class HangarScene {
 
       this.hangarRoot = gltf.scene.clone(true);
       this.hangarRoot.traverse((obj) => {
+        if (obj.name.includes('equipment')) {
+          obj.visible = false;
+          return;
+        }
         if (!(obj instanceof THREE.Mesh)) return;
         obj.receiveShadow = true;
         if (!(obj.material instanceof THREE.MeshStandardMaterial)) return;
@@ -190,6 +194,16 @@ export class HangarScene {
       }
 
       this.scene.add(this.hangarRoot);
+
+      try {
+        const vehGltf = await this.assets.loadGLB('./assets/models/vehicles/service_vehicles_pack.glb');
+        const vehClone = vehGltf.scene.clone(true);
+        normalizeWorldGLB(vehClone, 11.5, { groundAtZero: true, rotationY: 0.45 });
+        vehClone.position.set(13.5, 0, -5.5);
+        this.hangarRoot.add(vehClone);
+      } catch {
+        // Optional service prop
+      }
     }
 
     await this.showAircraft(aircraftId, liveryId, graphics);
@@ -206,7 +220,7 @@ export class HangarScene {
     }
 
     const rig = await this.aircraftAssets.buildAircraftRig(aircraftId, liveryId, graphics);
-    this.heightY = this.showcase.gearDown ? 1.65 : 2.2;
+    this.heightY = this.showcase.gearDown ? 1.9 : 2.25;
     rig.root.position.set(0, this.heightY, 0);
     this.activeRig = rig;
     this.scene.add(rig.root);

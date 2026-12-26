@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { isTouchCapableDevice } from './mobileViewport.ts';
 import type { GraphicsSettings } from '../types/settings.ts';
 
 export class RenderingEngine {
@@ -208,9 +209,18 @@ export class RenderingEngine {
   }
 
   private getEffectivePixelRatio(): number {
-    const cap = this.currentScale > 1.02 ? 1.5 : 1.25;
+    const isDesktop = !isTouchCapableDevice();
+    const cap = isDesktop ? (this.currentScale >= 1.0 ? 2.0 : 1.5) : this.currentScale > 1.02 ? 1.5 : 1.25;
     const baseDpr = Math.min(window.devicePixelRatio || 1, cap);
     return Math.max(0.5, baseDpr * this.currentScale);
+  }
+
+  async precompileScene(scene: THREE.Scene, camera: THREE.Camera): Promise<void> {
+    try {
+      await this.renderer.compileAsync(scene, camera);
+    } catch {
+      // Fallback safely if driver/context doesn't support parallel shader precompile
+    }
   }
 
   resize(width: number, height: number): void {

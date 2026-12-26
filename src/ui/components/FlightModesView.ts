@@ -1,17 +1,15 @@
 import { ENVIRONMENT_LIST, WEATHER_LIST } from '../../config/environmentsCatalog.ts';
-import { CAMPAIGN_MISSIONS } from '../../config/campaignMissions.ts';
 import type { EnvironmentId, WeatherId } from '../../types/environment.ts';
-import type { GameModeId } from '../../types/mission.ts';
+import type { AIPersonality, GameModeId } from '../../types/mission.ts';
 
 const GAME_MODES: { id: GameModeId; label: string; desc: string }[] = [
-  { id: 'free_flight', label: 'Free Flight', desc: 'Unrestricted open-sky exploration & stunts' },
-  { id: 'campaign', label: 'Campaign', desc: '20-mission sequential tactical operations' },
-  { id: 'arcade_dogfight', label: 'Arcade Dogfight', desc: 'Fast-paced interceptor drone engagements' },
-  { id: 'air_racing', label: 'Air Racing', desc: 'Timed canyon & alpine gate sprint' },
-  { id: 'flight_training', label: 'Flight Training', desc: 'Runway takeoff, climbs & approach drills' },
-  { id: 'survival', label: 'Survival', desc: 'Endure escalating waves of rival craft' },
-  { id: 'landing_challenges', label: 'Landing Challenges', desc: 'Precision glide slope & touchdown tests' },
-  { id: 'photo_mode', label: 'Photo Mode', desc: 'Freeze airframe & compose orbit shots' },
+  { id: 'campaign', label: 'Story Campaign', desc: 'Operation Broken Horizon: 6 chapters & 30 tactical missions' },
+  { id: 'sky_battle', label: 'Sky Battle', desc: 'Arcade interceptor engagement vs custom adversary waves' },
+  { id: 'air_racing', label: 'Air Racing', desc: 'High-speed timed 6-gate canyon & ridge circuit' },
+  { id: 'survival', label: 'Survival', desc: 'Endure escalating hostile waves across 90s combat clock' },
+  { id: 'landing_challenges', label: 'Landing Challenges', desc: 'Precision runway or CVN carrier deck arrest approach' },
+  { id: 'free_flight', label: 'Open World Free Flight', desc: 'Explore theaters, discover landmarks & airborne caches' },
+  { id: 'photo_mode', label: 'Photo Mode', desc: 'Freeze gameplay, tweak camera lenses/filters & save HD stills' },
 ];
 
 export class FlightModesView {
@@ -19,12 +17,15 @@ export class FlightModesView {
   private selectedMode: GameModeId = 'free_flight';
   private selectedEnv: EnvironmentId = 'himalayan_skies';
   private selectedWeather: WeatherId = 'sunrise';
+  private selectedDifficulty: AIPersonality = 'standard';
   private startAirborne = true;
 
   private modeListEl: HTMLDivElement;
   private envGridEl: HTMLDivElement;
   private weatherSelect: HTMLSelectElement;
   private startModeSelect: HTMLSelectElement;
+  private aiSelect: HTMLSelectElement;
+  private modeRuleSummaryEl: HTMLDivElement;
 
   constructor(
     private handlers: {
@@ -33,6 +34,7 @@ export class FlightModesView {
         envId: EnvironmentId;
         weatherId: WeatherId;
         startAirborne: boolean;
+        aiDifficulty?: AIPersonality;
       }) => void;
       onOpenCampaign: () => void;
       onBack: () => void;
@@ -46,8 +48,8 @@ export class FlightModesView {
     header.className = 'view-header-bar';
     header.innerHTML = `
       <div>
-        <div class="view-title">FLIGHT OPERATIONS & THEATERS</div>
-        <div class="view-subtitle">SELECT GAME MODE, TERRAIN ENVIRONMENT & ATMOSPHERIC WEATHER</div>
+        <div class="view-title">FLIGHT OPERATIONS & 7 GAME MODES</div>
+        <div class="view-subtitle">SELECT MODE RULESET, THEATER ENVIRONMENT & WEATHER</div>
       </div>
     `;
     const backBtn = document.createElement('button');
@@ -66,6 +68,9 @@ export class FlightModesView {
     this.modeListEl = document.createElement('div');
     this.modeListEl.className = 'mode-chip-strip';
 
+    this.modeRuleSummaryEl = document.createElement('div');
+    this.modeRuleSummaryEl.className = 'mode-rule-banner';
+
     this.envGridEl = document.createElement('div');
     this.envGridEl.className = 'mission-grid modes-env-grid';
 
@@ -73,7 +78,7 @@ export class FlightModesView {
     footerBar.className = 'modes-footer-bar';
 
     const controlsGroup = document.createElement('div');
-    controlsGroup.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px;align-items:center';
+    controlsGroup.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;align-items:center';
 
     this.weatherSelect = document.createElement('select');
     this.weatherSelect.className = 'hud-weather-pill';
@@ -97,13 +102,26 @@ export class FlightModesView {
       this.startAirborne = this.startModeSelect.value === 'airborne';
     });
 
-    controlsGroup.append(this.weatherSelect, this.startModeSelect);
+    this.aiSelect = document.createElement('select');
+    this.aiSelect.className = 'hud-weather-pill';
+    this.aiSelect.innerHTML = `
+      <option value="rookie">AI: ROOKIE WING</option>
+      <option value="standard" selected>AI: STANDARD PATROL</option>
+      <option value="aggressive">AI: AGGRESSIVE INTERCEPT</option>
+      <option value="elite">AI: ELITE ACE</option>
+    `;
+    this.aiSelect.addEventListener('change', () => {
+      this.selectedDifficulty = this.aiSelect.value as AIPersonality;
+    });
 
-    const launchBtn = document.createElement('button');
-    launchBtn.type = 'button';
-    launchBtn.className = 'mil-btn mil-btn-primary';
-    launchBtn.textContent = 'LAUNCH FLIGHT';
-    launchBtn.addEventListener('click', () => {
+    controlsGroup.append(this.weatherSelect, this.startModeSelect, this.aiSelect);
+
+    const deployBtn = document.createElement('button');
+    deployBtn.type = 'button';
+    deployBtn.className = 'mil-btn primary';
+    deployBtn.style.minWidth = '190px';
+    deployBtn.textContent = 'LAUNCH SORTIE';
+    deployBtn.addEventListener('click', () => {
       this.handlers.onClickSfx();
       if (this.selectedMode === 'campaign') {
         this.handlers.onOpenCampaign();
@@ -113,13 +131,18 @@ export class FlightModesView {
         mode: this.selectedMode,
         envId: this.selectedEnv,
         weatherId: this.selectedWeather,
-        startAirborne: this.startAirborne,
+        startAirborne: this.selectedMode === 'landing_challenges' ? true : this.startAirborne,
+        aiDifficulty: this.selectedDifficulty,
       });
     });
 
-    footerBar.append(controlsGroup, launchBtn);
-    body.append(this.modeListEl, this.envGridEl);
+    footerBar.append(controlsGroup, deployBtn);
+    body.append(this.modeListEl, this.modeRuleSummaryEl, this.envGridEl);
     this.el.append(header, body, footerBar);
+  }
+
+  setMode(mode: GameModeId): void {
+    this.selectedMode = mode;
     this.render();
   }
 
@@ -131,58 +154,58 @@ export class FlightModesView {
   private render(): void {
     this.modeListEl.innerHTML = '';
     for (const gm of GAME_MODES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `livery-chip ${gm.id === this.selectedMode ? 'active' : ''}`;
-      btn.title = gm.desc;
-      btn.textContent = gm.label.toUpperCase();
-      btn.addEventListener('click', () => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `mode-chip ${gm.id === this.selectedMode ? 'active' : ''}`;
+      chip.textContent = gm.label;
+      chip.title = gm.desc;
+      chip.addEventListener('click', () => {
         this.handlers.onClickSfx();
-        if (gm.id === 'campaign') {
-          this.handlers.onOpenCampaign();
-          return;
-        }
         this.selectedMode = gm.id;
-        // Match sensible start posture for training vs landing
-        if (gm.id === 'flight_training') {
-          this.startAirborne = false;
-          this.startModeSelect.value = 'runway';
-        } else if (gm.id === 'landing_challenges') {
-          this.startAirborne = true;
-          this.startModeSelect.value = 'airborne';
-        }
         this.render();
       });
-      this.modeListEl.appendChild(btn);
+      this.modeListEl.appendChild(chip);
     }
+
+    const activeMeta = GAME_MODES.find((g) => g.id === this.selectedMode);
+    this.modeRuleSummaryEl.innerHTML = `
+      <strong style="color:var(--accent-blue)">${activeMeta?.label.toUpperCase()}</strong>
+      <span style="color:var(--text-silver)"> — ${activeMeta?.desc}</span>
+    `;
+
+    this.aiSelect.style.display =
+      this.selectedMode === 'sky_battle' || this.selectedMode === 'survival' ? '' : 'none';
+    this.startModeSelect.style.display =
+      this.selectedMode === 'free_flight' ? '' : 'none';
 
     this.envGridEl.innerHTML = '';
     for (const env of ENVIRONMENT_LIST) {
-      const tile = document.createElement('button');
-      tile.type = 'button';
-      tile.className = 'mission-tile';
-      tile.style.backgroundImage = `url('${env.thumbnailPath}')`;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'mission-tile';
+      card.style.backgroundImage = `url('${env.thumbnailPath}')`;
       if (env.id === this.selectedEnv) {
-        tile.style.borderColor = 'var(--accent-blue)';
+        card.style.borderColor = 'var(--accent-blue)';
+        card.style.boxShadow = '0 0 0 1px var(--accent-blue) inset';
       }
-      tile.innerHTML = `
+      card.innerHTML = `
         <div class="mission-tile-scrim">
-          <div class="mission-num">${env.subtitle.toUpperCase()}</div>
+          <div class="mission-num">${env.subtitle}</div>
           <div class="mission-title">${env.name}</div>
-          <div class="mission-meta"><span>${env.description.slice(0, 68)}...</span></div>
+          <div class="mission-meta">
+            <span>${env.hasCarrier ? 'CARRIER + AIRFIELD' : 'AIRFIELD READY'}</span>
+            <span>${env.defaultWeather.toUpperCase()}</span>
+          </div>
         </div>
       `;
-      tile.addEventListener('click', () => {
+      card.addEventListener('click', () => {
         this.handlers.onClickSfx();
         this.selectedEnv = env.id;
         this.selectedWeather = env.defaultWeather;
         this.weatherSelect.value = env.defaultWeather;
         this.render();
       });
-      this.envGridEl.appendChild(tile);
+      this.envGridEl.appendChild(card);
     }
-
-    // Also link representative preset mission counts quietly
-    void CAMPAIGN_MISSIONS.length;
   }
 }

@@ -83,10 +83,10 @@ void main() {
   float detailNoise = noise2D(absPos.xz * 0.0065);
   float fineNoise = noise2D(absPos.xz * 0.028);
 
-  // 3-frequency triplanar scales eliminate tiling patterns from 50 ft to 10,000 ft
-  float sNear = uTextureScale * 2.4;
-  float sMid = uTextureScale * 0.55;
-  float sFar = uTextureScale * 0.14;
+  // 4-frequency triplanar scales keep ground rocks, snow, and cliffs razor sharp even at 5-50m AGL
+  float sNear = uTextureScale * 4.4;
+  float sMid = uTextureScale * 0.72;
+  float sFar = uTextureScale * 0.16;
 
   vec3 rockCol = mix(
     sampleTriplanar(uRockAlbedo, absPos, blend, sNear),
@@ -112,10 +112,10 @@ void main() {
     0.45
   );
 
-  vec3 rockN = sampleTriplanarNormal(uRockNormal, absPos, N, blend, sMid);
-  vec3 snowN = sampleTriplanarNormal(uSnowNormal, absPos, N, blend, sMid);
-  vec3 grassN = sampleTriplanarNormal(uGrassNormal, absPos, N, blend, sMid);
-  vec3 sandN = sampleTriplanarNormal(uSandNormal, absPos, N, blend, sMid);
+  vec3 rockN = sampleTriplanarNormal(uRockNormal, absPos, N, blend, sNear * 0.65);
+  vec3 snowN = sampleTriplanarNormal(uSnowNormal, absPos, N, blend, sNear * 0.55);
+  vec3 grassN = sampleTriplanarNormal(uGrassNormal, absPos, N, blend, sNear * 0.65);
+  vec3 sandN = sampleTriplanarNormal(uSandNormal, absPos, N, blend, sNear * 0.65);
 
   // Biome altitude & slope masks
   float snowHeight = uSnowline + (macroNoise - 0.5) * 210.0 + (detailNoise - 0.5) * 55.0;
@@ -160,8 +160,8 @@ void main() {
     float microLum = max(dot(baseAlbedo, vec3(0.299, 0.587, 0.114)), 0.08);
     vec3 microMod = mix(vec3(1.0), baseAlbedo / mix(microLum, 0.45, 0.35), 0.42);
     float distCam = length(uCameraPos - vWorldPos);
-    float nearPbrWeight = (1.0 - smoothstep(140.0, 1400.0, distCam)) * 0.45 + cliffMask * 0.28;
-    vec3 realSurface = mix(orthoCol * microMod, baseAlbedo * (0.52 + orthoCol * 0.78), clamp(nearPbrWeight, 0.0, 0.75));
+    float nearPbrWeight = (1.0 - smoothstep(90.0, 950.0, distCam)) * 0.68 + cliffMask * 0.32;
+    vec3 realSurface = mix(orthoCol * microMod, baseAlbedo * (0.48 + orthoCol * 0.82), clamp(nearPbrWeight, 0.0, 0.84));
     if (uIsDesert < 0.5 && uIsCity < 0.5) {
       realSurface = mix(realSurface, mix(snowCol, realSurface * 1.12 + snowCol * 0.35, 0.32), snowMask * 0.62);
     } else if (uIsCity > 0.5) {

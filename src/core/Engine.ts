@@ -13,21 +13,28 @@ import { syncViewportCssVars } from './mobileViewport.ts';
 import { PerformanceMonitor } from './PerformanceMonitor.ts';
 import { RenderingEngine } from './RenderingEngine.ts';
 import { AIOpponentController } from '../gameplay/AIOpponentController.ts';
+import { BossController } from '../gameplay/BossController.ts';
+import { CampaignManager } from '../gameplay/CampaignManager.ts';
+import { ChallengeManager } from '../gameplay/ChallengeManager.ts';
 import { FictionalCombatSystem } from '../gameplay/FictionalCombatSystem.ts';
 import { MissionManager } from '../gameplay/MissionManager.ts';
+import { DialogueManager } from '../audio/DialogueManager.ts';
+import { GameStateManager } from './GameStateManager.ts';
 import { HangarScene } from '../hangar/HangarScene.ts';
 import { InputManager } from '../input/InputManager.ts';
 import { MobileControls } from '../input/MobileControls.ts';
+import { UNLOCKABLE_TRAILS } from '../config/cosmeticsCatalog.ts';
 import { ProgressionSystem } from '../persistence/ProgressionSystem.ts';
 import { SaveSystem } from '../persistence/SaveSystem.ts';
 import type { AircraftId } from '../types/aircraft.ts';
 import type { EnvironmentId, WeatherId } from '../types/environment.ts';
-import type { GameModeId, MissionDefinition } from '../types/mission.ts';
+import type { AIPersonality, GameModeId, MissionDefinition } from '../types/mission.ts';
 import type { UserSettings } from '../types/settings.ts';
 import type { EngineSceneMode, PerformanceSnapshot } from '../types/state.ts';
 import { CloudRenderingSystem } from '../world/CloudRenderingSystem.ts';
 import { EnvironmentManager } from '../world/EnvironmentManager.ts';
 import { WeatherSystem } from '../world/WeatherSystem.ts';
+import { WorldEventManager } from '../world/WorldEventManager.ts';
 
 export class Engine {
   public readonly assets: AssetManager;
@@ -61,7 +68,13 @@ export class Engine {
   public readonly environment: EnvironmentManager;
   public readonly combat: FictionalCombatSystem;
   public readonly aiOpponents: AIOpponentController;
+  public readonly bossController: BossController;
+  public readonly worldEvents: WorldEventManager;
   public readonly missions: MissionManager;
+  public readonly campaignManager = new CampaignManager();
+  public readonly challengeManager = new ChallengeManager();
+  public readonly dialogue = new DialogueManager();
+  public readonly gameState = new GameStateManager();
 
   private rafId = 0;
   private lastTimeMs = performance.now();
@@ -71,12 +84,17 @@ export class Engine {
   private onPerformanceSample?: (perf: PerformanceSnapshot) => void;
   private onViewportChanged?: () => void;
   private orientationTimers: number[] = [];
+  private lastLockActive = false;
+  private lockProjTmp = new THREE.Vector3();
+  private fwdTmp = new THREE.Vector3();
   private currentSortieParams: {
     mode: GameModeId;
     mission: MissionDefinition | null;
     envId: EnvironmentId;
     weatherId: WeatherId;
     startAirborne: boolean;
+    aiDifficulty?: AIPersonality;
+    spawnOverride?: [number, number, number];
   } | null = null;
 
   constructor(
@@ -117,7 +135,9 @@ export class Engine {
       initialSettings.graphics
     );
     this.combat = new FictionalCombatSystem(this.flightScene);
-    this.aiOpponents = new AIOpponentController(this.flightScene, this.aircraftAssets);
+    this.aiOpponents = new AIOpponentController(this.flightScene, this.aircraftAssets, this.assets);
+    this.bossController = new BossController(this.flightScene, this.assets, this.aircraftAssets);
+    this.worldEvents = new WorldEventManager(this.flightScene, this.assets);
     this.missions = new MissionManager(this.flightScene);
 
     this.input = new InputManager(initialSettings.controls, canvas, {
@@ -152,6 +172,11 @@ export class Engine {
           this.tryFirePulse();
         }
       },
+      onFlarePress: () => {
+        if (this.sceneMode === 'flight' && !this.paused && !this.photoMode) {
+          this.tryDeployFlares();
+        }
+      },
       onOrbitDrag: (dx, dy) => {
         if (this.sceneMode === 'hangar') this.hangar.addOrbitDrag(dx, dy);
         else if (this.sceneMode === 'flight') this.cameraController.addOrbitDrag(dx, dy);
@@ -176,6 +201,11 @@ export class Engine {
           text: down ? 'GEAR EXTENDED' : 'GEAR RETRACTED',
         });
       },
+      onFlare: () => {
+        if (this.sceneMode === 'flight' && !this.paused && !this.photoMode) {
+          this.tryDeployFlares();
+        }
+      },
       onPause: () => this.onPauseRequested?.(),
     });
 
@@ -183,6 +213,8 @@ export class Engine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleOrientationChange);
     window.visualViewport?.addEventListener('resize', this.handleResize);
+    document.addEventListener('fullscreenchange', this.handleResize);
+    document.addEventListener('webkitfullscreenchange', this.handleResize);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
   }
 
@@ -218,7 +250,10 @@ export class Engine {
     this.photoMode = false;
     this.mobileControls.setVisible(false);
     this.aiOpponents.clear();
+    this.bossController.clear();
+    this.worldEvents.clear();
     this.combat.clear();
+    this.dialogue.clear();
     this.aircraftController.detachRig(this.flightScene);
 
     const acId = this.progression.data.selectedAircraftId;
@@ -247,6 +282,8 @@ export class Engine {
     envId: EnvironmentId;
     weatherId: WeatherId;
     startAirborne: boolean;
+    aiDifficulty?: AIPersonality;
+    spawnOverride?: [number, number, number];
   }): Promise<void> {
     this.currentSortieParams = params;
     this.sceneMode = 'flight';
@@ -255,6 +292,7 @@ export class Engine {
     this.activeMode = params.mode;
     this.activeEnvironmentId = params.envId;
     this.activeWeatherId = params.weatherId;
+    this.gameState.setModeState(params.mode, this.progression.data.developerAllUnlocked);
 
     const envSpec = ENVIRONMENTS_CATALOG[params.envId];
     const acId = this.progression.data.selectedAircraftId;
@@ -280,60 +318,65 @@ export class Engine {
       throw err;
     }
     this.aircraftController.attachRig(rig, this.flightScene, !params.startAirborne);
+    const trailSpec = UNLOCKABLE_TRAILS.find((t) => t.id === this.progression.data.equippedTrailId);
+    this.aircraftController.setTrailColor(trailSpec?.value ?? '#e6f1ff');
 
-    const spawnPos = params.startAirborne ? envSpec.spawnPosition : envSpec.airfieldPosition;
-    const heading = params.startAirborne ? envSpec.spawnHeadingRad : envSpec.airfieldHeadingRad;
+    const spawnPos: [number, number, number] =
+      params.mission?.startPositionOverride ??
+      params.spawnOverride ??
+      (params.startAirborne ? envSpec.spawnPosition : envSpec.airfieldPosition);
+    const heading = params.mission?.startHeadingOverride ?? (params.startAirborne ? envSpec.spawnHeadingRad : envSpec.airfieldHeadingRad);
     const groundY = this.environment.getCollisionHeightAtScenePosition(spawnPos[0], spawnPos[2]);
 
-    this.physics.resetFlight(spawnPos, heading, params.startAirborne, groundY);
+    this.physics.resetFlight(
+      spawnPos,
+      heading,
+      params.startAirborne,
+      groundY,
+      params.mission?.startHealthPct ?? 100
+    );
     this.cameraController.setMode(this.photoMode ? 'orbit' : 'chase');
     this.cameraController.snapToTarget(this.physics.position, this.physics.quaternion);
 
     this.combat.clear();
     this.aiOpponents.clear();
-    this.missions.startMission(
-      params.mission,
-      params.mode === 'photo_mode'
-        ? 'PHOTO MODE — ORBIT & CAPTURE'
-        : `${envSpec.name.toUpperCase()} — FREE FLIGHT`
-    );
+    this.bossController.clear();
+    this.worldEvents.clear();
+    this.dialogue.clear();
 
-    if (params.mission && params.mission.enemyCount > 0) {
-      await this.aiOpponents.spawnWave(
-        params.mission.enemyCount,
+    let missionToRun: MissionDefinition | null = params.mission;
+    if (!missionToRun && params.mode !== 'free_flight' && params.mode !== 'photo_mode') {
+      missionToRun = this.buildDynamicModeMission(params.mode, envSpec.id, params.weatherId, acId, params.aiDifficulty ?? 'standard');
+    }
+
+    this.missions.startMission(missionToRun, params.mode);
+
+    if (missionToRun?.aiConfig) {
+      await this.aiOpponents.spawnMissionSquadrons(
+        missionToRun.aiConfig,
         this.physics.position,
         this.settings.graphics,
         params.mode === 'survival' ? 3 : 4
       );
-    } else if (params.mode === 'arcade_dogfight' && !params.mission) {
-      await this.aiOpponents.spawnWave(5, this.physics.position, this.settings.graphics, 3);
-      this.missions.startMission({
-        id: 'skirmish_custom',
-        missionNumber: 0,
-        title: 'Quick Dogfight',
-        codename: 'ARCADE INTERCEPT',
-        mode: 'arcade_dogfight',
-        environmentId: params.envId,
-        weatherId: params.weatherId,
-        allowedAircraft: 'all',
-        recommendedAircraft: acId,
-        difficulty: 'VETERAN',
-        thumbnailPath: envSpec.thumbnailPath,
-        briefing: 'Neutralize 5 tactical adversary drones.',
-        objectiveSummary: 'Neutralize 5 adversary drones',
-        objectiveType: 'dogfight',
-        timeLimitSec: 240,
-        targetCount: 5,
-        enemyCount: 5,
-        startAirborne: true,
-        starThresholds: { oneStarScore: 1500, twoStarScore: 2200, threeStarScore: 3000 },
-        rewards: { xp: 750 },
-      });
     }
+
+    if (missionToRun?.bossId) {
+      const bStatus = await this.bossController.spawnBoss(
+        missionToRun.bossId,
+        this.physics.position,
+        this.settings.graphics
+      );
+      this.missions.setBossStatus(bStatus);
+    }
+
+    if (missionToRun?.briefingDialogue?.length) {
+      this.dialogue.enqueueLines(missionToRun.briefingDialogue);
+    }
+
+    void this.worldEvents.populateForEnvironment(envSpec, this.settings.graphics);
 
     this.rendering.bindSceneAndCamera(this.flightScene, this.cameraController.camera);
     this.mobileControls.setVisible(!this.photoMode);
-    // Warm up initial terrain ring synchronously before first rendered frame
     this.environment.update(
       this.elapsedTime,
       this.cameraController.camera.position,
@@ -341,6 +384,174 @@ export class Engine {
       this.weather.sunDirection,
       this.weather.current
     );
+    await this.rendering.precompileScene(this.flightScene, this.cameraController.camera);
+  }
+
+  private buildDynamicModeMission(
+    mode: GameModeId,
+    envId: EnvironmentId,
+    weatherId: WeatherId,
+    acId: AircraftId,
+    personality: AIPersonality
+  ): MissionDefinition {
+    const env = ENVIRONMENTS_CATALOG[envId];
+    if (mode === 'sky_battle') {
+      return {
+        id: `skirmish_${envId}`,
+        missionNumber: 0,
+        chapter: 1,
+        chapterTitle: 'CUSTOM SKY BATTLE',
+        title: `Sky Battle // ${env.name}`,
+        codename: `BATTLE (${personality.toUpperCase()})`,
+        mode: 'sky_battle',
+        environmentId: envId,
+        weatherId,
+        timeOfDayLabel: 'COMBAT',
+        allowedAircraft: 'all',
+        recommendedAircraft: acId,
+        difficulty: personality === 'elite' ? 'ELITE' : personality === 'aggressive' ? 'ACE' : 'VETERAN',
+        thumbnailPath: env.thumbnailPath,
+        briefing: `Neutralize 5 ${personality} enemy interceptors over ${env.name}.`,
+        objectiveSummary: 'Neutralize 5 Hostile Interceptors',
+        objectives: [{ id: 'sb_dog', type: 'dogfight', label: 'Neutralize Hostile Interceptors', targetCount: 5, enemyCount: 5, enemyPersonality: personality }],
+        aiConfig: { enemyCount: 5, personality },
+        timeLimitSec: 260,
+        startAirborne: true,
+        briefingDialogue: [{ speaker: 'AWACS', text: `Sky Battle live over ${env.name}. Weapons free!` }],
+        completionDialogue: [{ speaker: 'AWACS', text: 'Airspace clear! Returning telemetry.' }],
+        failureConditions: 'Airframe lost or clock expires.',
+        starThresholds: { oneStarScore: 1500, twoStarScore: 2300, threeStarScore: 3100 },
+        rewards: { xp: 780, creditsOneStar: 120, creditsTwoStar: 220, creditsThreeStar: 350, firstClearBonusCredits: 100 },
+      };
+    }
+    if (mode === 'air_racing') {
+      return {
+        id: `race_${envId}`,
+        missionNumber: 0,
+        chapter: 1,
+        chapterTitle: 'CUSTOM AIR RACING',
+        title: `Air Circuit // ${env.name}`,
+        codename: 'TIME TRIAL',
+        mode: 'air_racing',
+        environmentId: envId,
+        weatherId,
+        timeOfDayLabel: 'TRIAL',
+        allowedAircraft: 'all',
+        recommendedAircraft: acId,
+        difficulty: 'VETERAN',
+        thumbnailPath: env.thumbnailPath,
+        briefing: `Race through 6 aerial circuit gates over ${env.name}.`,
+        objectiveSummary: 'Clear 6 Aerial Race Gates in 145s',
+        objectives: [
+          {
+            id: 'rc_gates',
+            type: 'timed_course',
+            label: 'Aerial Race Circuit',
+            targetCount: 6,
+            waypoints: [
+              { position: [220, 340, -1100], radius: 165, label: 'G1' },
+              { position: [680, 460, -2300], radius: 165, label: 'G2' },
+              { position: [120, 420, -3500], radius: 165, label: 'G3' },
+              { position: [-620, 500, -4700], radius: 165, label: 'G4' },
+              { position: [-180, 410, -5900], radius: 165, label: 'G5' },
+              { position: [0, 320, -7100], radius: 175, label: 'FINISH' },
+            ],
+          },
+        ],
+        timeLimitSec: 145,
+        startAirborne: true,
+        briefingDialogue: [],
+        completionDialogue: [],
+        failureConditions: 'Timer expires.',
+        starThresholds: { oneStarScore: 1400, twoStarScore: 2100, threeStarScore: 2900 },
+        rewards: { xp: 680, creditsOneStar: 110, creditsTwoStar: 210, creditsThreeStar: 340, firstClearBonusCredits: 100 },
+      };
+    }
+    if (mode === 'survival') {
+      return {
+        id: `surv_${envId}`,
+        missionNumber: 0,
+        chapter: 1,
+        chapterTitle: 'CUSTOM SURVIVAL',
+        title: `Endurance // ${env.name}`,
+        codename: 'SURVIVAL WAVE',
+        mode: 'survival',
+        environmentId: envId,
+        weatherId,
+        timeOfDayLabel: 'CONTESTED',
+        allowedAircraft: 'all',
+        recommendedAircraft: acId,
+        difficulty: 'ACE',
+        thumbnailPath: env.thumbnailPath,
+        briefing: `Survive 80 seconds against persistent hostile interceptors over ${env.name}.`,
+        objectiveSummary: 'Survive 80s Under Hostile Pressure',
+        objectives: [{ id: 'sv_hold', type: 'survival', label: 'Survive Escalating Waves (80s)', targetCount: 80, holdDurationSec: 80 }],
+        aiConfig: { enemyCount: 4, personality },
+        timeLimitSec: 180,
+        startAirborne: true,
+        briefingDialogue: [{ speaker: 'CONTROL', text: 'Incoming bandits! Hold your airframe intact until extraction window!' }],
+        completionDialogue: [{ speaker: 'CONTROL', text: 'Survival block complete!' }],
+        failureConditions: 'Airframe destroyed.',
+        starThresholds: { oneStarScore: 1600, twoStarScore: 2400, threeStarScore: 3200 },
+        rewards: { xp: 850, creditsOneStar: 130, creditsTwoStar: 240, creditsThreeStar: 380, firstClearBonusCredits: 120 },
+      };
+    }
+    // landing_challenges
+    const landPad: [number, number, number] = env.hasCarrier ? [1600, 21, -1350] : env.airfieldPosition;
+    const approachPos: [number, number, number] = env.hasCarrier ? [1600, 150, -2250] : [0, env.airfieldPosition[1] + 150, -1100];
+    return {
+      id: `land_${envId}`,
+      missionNumber: 0,
+      chapter: 1,
+      chapterTitle: 'LANDING TRIAL',
+      title: `Precision Approach // ${env.name}`,
+      codename: env.hasCarrier ? 'CARRIER DECK TRAP' : 'RUNWAY APPROACH',
+      mode: 'landing_challenges',
+      environmentId: envId,
+      weatherId,
+      timeOfDayLabel: 'APPROACH',
+      allowedAircraft: 'all',
+      recommendedAircraft: acId,
+      difficulty: 'VETERAN',
+      thumbnailPath: env.thumbnailPath,
+      briefing: `Clear approach gate, lower gear [G], and arrest smoothly onto the deck.`,
+      objectiveSummary: 'Pass Approach Gate & Land Cleanly',
+      objectives: [
+        { id: 'ln_app', type: 'checkpoints', label: 'Final Approach Gate', targetCount: 1, waypoints: [{ position: approachPos, radius: 195, label: 'GLIDESLOPE' }] },
+        { id: 'ln_td', type: 'landing', label: env.hasCarrier ? 'Carrier Deck Landing' : 'Runway Landing', targetCount: 1, waypoints: [{ position: landPad, radius: 340, label: 'TOUCHDOWN' }] },
+      ],
+      timeLimitSec: 195,
+      startAirborne: true,
+      briefingDialogue: [{ speaker: 'LSO', text: 'Call the ball! Gear down and watch speed on final.' }],
+      completionDialogue: [{ speaker: 'LSO', text: 'Textbook touchdown confirmed!' }],
+      failureConditions: 'Crash landing or timeout.',
+      starThresholds: { oneStarScore: 1300, twoStarScore: 1950, threeStarScore: 2700 },
+      rewards: { xp: 720, creditsOneStar: 120, creditsTwoStar: 220, creditsThreeStar: 350, firstClearBonusCredits: 100 },
+    };
+  }
+
+  capturePhotoScreenshot(filterCss = 'none'): string {
+    this.rendering.render();
+    const srcCanvas = this.rendering.renderer.domElement;
+    if (filterCss === 'none' || !filterCss) {
+      return srcCanvas.toDataURL('image/png');
+    }
+    const out = document.createElement('canvas');
+    out.width = srcCanvas.width;
+    out.height = srcCanvas.height;
+    const ctx = out.getContext('2d');
+    if (!ctx) return srcCanvas.toDataURL('image/png');
+    ctx.filter = filterCss;
+    ctx.drawImage(srcCanvas, 0, 0);
+    return out.toDataURL('image/png');
+  }
+
+  setPhotoExposure(val: number): void {
+    this.rendering.setExposure(val);
+  }
+
+  setPhotoFov(fovDeg: number): void {
+    this.cameraController.setBaseFov(fovDeg);
   }
 
   async restartCurrentSortie(): Promise<void> {
@@ -395,15 +606,85 @@ export class Engine {
 
   private tryFirePulse(): void {
     const nearest = this.aiOpponents.getNearestAlive(this.physics.position);
+    const assistTarget =
+      this.bossController.active && (!nearest || this.bossController.pos.distanceToSquared(this.physics.position) < nearest.pos.distanceToSquared(this.physics.position))
+        ? this.bossController.pos
+        : nearest?.pos ?? null;
     const fired = this.combat.firePlayerPulse(
       this.physics.position,
       this.physics.quaternion,
       this.physics.speedMps,
-      nearest?.pos ?? null
+      assistTarget
     );
     if (fired) {
       this.audio.playSfx('fire');
     }
+  }
+
+  private tryDeployFlares(): void {
+    if (this.combat.tryDeployFlares(this.physics.position, this.physics.velocity, this.physics.quaternion)) {
+      this.audio.playSfx('flare');
+      gameEvents.emit('hud:notification', { text: 'DECOY FLARES DEPLOYED', tone: 'info' });
+    }
+  }
+
+  private emitCombatHudTelemetry(): void {
+    const nearest = this.aiOpponents.getNearestAlive(this.physics.position);
+    let targetPos: THREE.Vector3 | null = null;
+    let label = '';
+
+    if (
+      this.bossController.active &&
+      (!nearest ||
+        this.bossController.pos.distanceToSquared(this.physics.position) <
+          nearest.pos.distanceToSquared(this.physics.position))
+    ) {
+      targetPos = this.bossController.pos;
+      label = this.bossController.getStatus().name;
+    } else if (nearest) {
+      targetPos = nearest.pos;
+      label = nearest.personality.toUpperCase();
+    }
+
+    let lockBox: { xPct: number; yPct: number; distanceM: number; locked: boolean; label: string } | null = null;
+    let isLockedNow = false;
+
+    if (targetPos) {
+      const dist = targetPos.distanceTo(this.physics.position);
+      if (dist < 4200) {
+        this.lockProjTmp.copy(targetPos).project(this.cameraController.camera);
+        if (this.lockProjTmp.z < 1) {
+          const xPct = (this.lockProjTmp.x * 0.5 + 0.5) * 100;
+          const yPct = (-this.lockProjTmp.y * 0.5 + 0.5) * 100;
+          if (xPct >= -5 && xPct <= 105 && yPct >= -5 && yPct <= 105) {
+            this.fwdTmp.set(0, 0, -1).applyQuaternion(this.physics.quaternion).normalize();
+            const dirToTgt = targetPos.clone().sub(this.physics.position).normalize();
+            isLockedNow = dist < 2400 && this.fwdTmp.dot(dirToTgt) > 0.93;
+            lockBox = {
+              xPct: THREE.MathUtils.clamp(xPct, 4, 96),
+              yPct: THREE.MathUtils.clamp(yPct, 6, 94),
+              distanceM: Math.round(dist),
+              locked: isLockedNow,
+              label,
+            };
+          }
+        }
+      }
+    }
+
+    if (isLockedNow && !this.lastLockActive) {
+      this.audio.playSfx('lock');
+    }
+    this.lastLockActive = isLockedNow;
+
+    const cs = this.combat.getHudCombatState();
+    gameEvents.emit('combat:hud', {
+      lockBox,
+      incomingThreat: cs.incomingThreat,
+      flareReady: cs.flareReady,
+      flareCooldownSec: cs.flareCooldownSec,
+      seekerReady: cs.seekerReady,
+    });
   }
 
   private update(dt: number): void {
@@ -447,8 +728,7 @@ export class Engine {
           if (isCrashed) {
             this.audio.playSfx('mission_fail');
             if (this.missions.activeMission) {
-              this.missions.registerCrash('AIRCRAFT STRUCTURAL FAILURE');
-              gameEvents.emit('mission:ended', { ...this.missions.status });
+              this.missions.triggerCrashFailure();
             } else {
               void this.restartCurrentSortie();
             }
@@ -463,6 +743,8 @@ export class Engine {
           this.environment.applyWorldShift(dx, dz);
           this.combat.applyWorldShift(dx, dz);
           this.aiOpponents.applyWorldShift(dx, dz);
+          this.bossController.applyWorldShift(dx, dz);
+          this.worldEvents.applyWorldShift(dx, dz);
           this.missions.applyWorldShift(dx, dz);
         });
 
@@ -486,6 +768,10 @@ export class Engine {
           telemetry.onGround
         );
 
+        const playerGround = this.environment.getCollisionHeightAtScenePosition(
+          this.physics.position.x,
+          this.physics.position.z
+        );
         this.aircraftController.update(
           dt,
           this.elapsedTime,
@@ -497,7 +783,8 @@ export class Engine {
           telemetry.speedKts,
           telemetry.gForce,
           this.cameraController.camera.position,
-          this.aircraftAssets
+          this.aircraftAssets,
+          playerGround
         );
 
         this.weather.update(dt, this.cameraController.camera.position, this.physics.velocity);
@@ -521,6 +808,21 @@ export class Engine {
           this.weather.lightningFlash
         );
 
+        if (this.bossController.active) {
+          this.bossController.update(
+            dt,
+            this.elapsedTime,
+            this.physics.position,
+            this.cameraController.camera.position,
+            this.combat,
+            (x, z) => this.environment.getCollisionHeightAtScenePosition(x, z)
+          );
+          this.missions.setBossStatus(this.bossController.getStatus());
+        }
+
+        const bossTarget = this.bossController.getCombatTarget(this.combat);
+        const extraTargets = bossTarget ? [bossTarget] : [];
+
         this.aiOpponents.update(
           dt,
           this.elapsedTime,
@@ -538,7 +840,16 @@ export class Engine {
             this.physics.applyDamage(dmg);
             this.audio.playSfx('hit');
             gameEvents.emit('hud:notification', { text: `HULL HIT (-${dmg}%)`, tone: 'warn' });
-          }
+          },
+          extraTargets
+        );
+
+        this.worldEvents.update(
+          dt,
+          this.elapsedTime,
+          this.physics.position,
+          this.environment.terrain.worldOriginOffset,
+          this.progression
         );
 
         const missionStatus = this.missions.update(
@@ -557,6 +868,9 @@ export class Engine {
 
         if (missionStatus.finished) {
           this.audio.playSfx(missionStatus.victory ? 'mission_win' : 'mission_fail');
+          if (missionStatus.victory && this.missions.activeMission?.completionDialogue?.length) {
+            this.dialogue.enqueueLines(this.missions.activeMission.completionDialogue);
+          }
           this.paused = true;
           gameEvents.emit('mission:ended', { ...missionStatus });
         }
@@ -569,8 +883,12 @@ export class Engine {
           telemetry.boostActive,
           telemetry.onGround,
           this.weather.current.rainIntensity,
-          false
+          false,
+          acSpec.twinEngine
         );
+
+        // Target lock-on screen projection & combat HUD sync
+        this.emitCombatHudTelemetry();
 
         telemetry.aglM = Math.max(
           0,
@@ -647,9 +965,14 @@ export class Engine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleOrientationChange);
     window.visualViewport?.removeEventListener('resize', this.handleResize);
+    document.removeEventListener('fullscreenchange', this.handleResize);
+    document.removeEventListener('webkitfullscreenchange', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.input.dispose();
     this.combat.dispose();
+    this.aiOpponents.dispose();
+    this.bossController.dispose();
+    this.worldEvents.dispose();
     this.missions.dispose();
     this.environment.dispose();
     this.clouds.dispose(this.flightScene);

@@ -17,6 +17,8 @@ export class SettingsModal {
       onClose: () => void;
       onRequestGyroPermission: () => Promise<boolean>;
       onResetProgress: () => Promise<void>;
+      getDevUnlockAll?: () => boolean;
+      onToggleDevUnlockAll?: (enabled: boolean) => void;
       onClickSfx: () => void;
     }
   ) {
@@ -118,6 +120,11 @@ export class SettingsModal {
         <div class="setting-item">
           <label><span>DEVELOPER PERF OVERLAY</span><input id="set-perf" type="checkbox" ${g.showPerfOverlay ? 'checked' : ''} /></label>
         </div>
+        <div class="setting-item">
+          <label><span>DEV UNLOCK ALL AIRCRAFT & MISSIONS</span><input id="set-dev-unlock" type="checkbox" ${
+            this.handlers.getDevUnlockAll?.() ? 'checked' : ''
+          } /></label>
+        </div>
       </div>
 
       <div class="view-subtitle">AUDIO MIXER</div>
@@ -181,6 +188,9 @@ export class SettingsModal {
     });
     this.bodyEl.querySelector('#set-perf')!.addEventListener('change', (e) => {
       this.draft.graphics.showPerfOverlay = (e.target as HTMLInputElement).checked;
+    });
+    this.bodyEl.querySelector('#set-dev-unlock')?.addEventListener('change', (e) => {
+      this.handlers.onToggleDevUnlockAll?.((e.target as HTMLInputElement).checked);
     });
 
     const bindVol = (id: string, key: keyof UserSettings['audio']) => {

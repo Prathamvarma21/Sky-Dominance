@@ -34,7 +34,7 @@ export class ArcadeFlightPhysics {
   private yawVel = 0;
   private prevVel = new THREE.Vector3();
   private crashed = false;
-  private groundClearanceM = 1.65;
+  private groundClearanceM = 1.92;
 
   private forwardVec = new THREE.Vector3();
   private rightVec = new THREE.Vector3();
@@ -53,10 +53,11 @@ export class ArcadeFlightPhysics {
     spawnPos: [number, number, number],
     headingRad: number,
     airborne: boolean,
-    groundHeightAtSpawn: number
+    groundHeightAtSpawn: number,
+    startHealthPct = 100
   ): void {
     this.crashed = false;
-    this.health = 100;
+    this.health = Math.max(10, Math.min(100, startHealthPct));
     this.boostEnergy = 100;
     this.boostActive = false;
     this.pitchVel = 0;

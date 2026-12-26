@@ -1,269 +1,207 @@
 import * as THREE from 'three';
-import type { MissionDefinition, MissionRuntimeStatus, WaypointDef } from '../types/mission.ts';
+import type {
+  BossStatus,
+  GameModeId,
+  MissionDefinition,
+  MissionRuntimeStatus,
+} from '../types/mission.ts';
 import type { AIOpponentController } from './AIOpponentController.ts';
+import { ObjectiveManager } from './ObjectiveManager.ts';
+import { gameEvents } from '../core/EventBus.ts';
 
 export class MissionManager {
   public activeMission: MissionDefinition | null = null;
-  public status: MissionRuntimeStatus = {
-    missionId: 'free_flight',
-    completedTargets: 0,
-    totalTargets: 0,
-    elapsedSec: 0,
-    remainingSec: 0,
-    score: 0,
-    objectiveText: 'FREE FLIGHT — EXPLORE AIRSPACE',
-    activeWaypoint: null,
-    distanceToTargetM: 0,
-    finished: false,
-    victory: false,
-  };
+  public activeMode: GameModeId = 'free_flight';
 
-  private waypointGroup = new THREE.Group();
-  private activeRingMesh: THREE.Mesh;
-  private nextRingMesh: THREE.Mesh;
-  private beaconBeam: THREE.Mesh;
-  private waypoints: WaypointDef[] = [];
-  private waypointIdx = 0;
-  private originOffsetRef = new THREE.Vector3();
+  public elapsedSec = 0;
+  public score = 0;
+  public finished = false;
+  public victory = false;
+  public failureReason: string | undefined;
+
+  private objectives: ObjectiveManager;
+  private startWaypointCount = 0;
+  private bossStatus: BossStatus | null = null;
 
   constructor(private scene: THREE.Scene) {
-    // Sleek holographic tactical octagonal HUD flight-gate (no cartoon thick torus pipe)
-    const ringGeo = new THREE.RingGeometry(58, 60.5, 8);
-    const activeMat = new THREE.MeshBasicMaterial({
-      color: '#43B8FF',
-      transparent: true,
-      opacity: 0.56,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    this.activeRingMesh = new THREE.Mesh(ringGeo, activeMat);
-
-    const nextGeo = new THREE.RingGeometry(44, 45.6, 8);
-    const nextMat = new THREE.MeshBasicMaterial({
-      color: '#94A3B8',
-      transparent: true,
-      opacity: 0.24,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    this.nextRingMesh = new THREE.Mesh(nextGeo, nextMat);
-
-    // Subtle atmospheric marker column instead of opaque cylinder pole
-    const beamGeo = new THREE.CylinderGeometry(0.9, 1.8, 900, 8, 1, true);
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: '#43B8FF',
-      transparent: true,
-      opacity: 0.09,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    this.beaconBeam = new THREE.Mesh(beamGeo, beamMat);
-
-    this.waypointGroup.add(this.activeRingMesh, this.nextRingMesh, this.beaconBeam);
-    this.waypointGroup.visible = false;
-    scene.add(this.waypointGroup);
+    this.objectives = new ObjectiveManager(this.scene);
   }
 
-  startMission(mission: MissionDefinition | null, modeLabel?: string): void {
+  startMission(mission: MissionDefinition | null, mode: GameModeId): void {
     this.activeMission = mission;
-    this.originOffsetRef.set(0, 0, 0);
-    this.waypointIdx = 0;
-    this.waypoints = mission?.waypoints ? mission.waypoints.map((w) => ({ ...w, position: [...w.position] })) : [];
+    this.activeMode = mode;
+    this.elapsedSec = 0;
+    this.score = 0;
+    this.finished = false;
+    this.victory = false;
+    this.failureReason = undefined;
+    this.bossStatus = null;
 
-    if (!mission) {
-      this.waypointGroup.visible = false;
-      this.status = {
-        missionId: 'free_flight',
-        completedTargets: 0,
-        totalTargets: 0,
-        elapsedSec: 0,
-        remainingSec: 0,
-        score: 0,
-        objectiveText: modeLabel ?? 'FREE FLIGHT — EXPLORE AIRSPACE',
-        activeWaypoint: null,
-        distanceToTargetM: 0,
-        finished: false,
-        victory: false,
-      };
-      return;
+    if (mission) {
+      this.objectives.configure(mission);
+      this.startWaypointCount = mission.objectives.reduce((sum, o) => sum + o.targetCount, 0);
     }
+  }
 
-    this.status = {
-      missionId: mission.id,
-      completedTargets: 0,
-      totalTargets: mission.targetCount,
-      elapsedSec: 0,
-      remainingSec: mission.timeLimitSec,
-      score: 0,
-      objectiveText: mission.objectiveSummary,
-      activeWaypoint: this.waypoints[0]?.position ?? null,
-      distanceToTargetM: 0,
-      finished: false,
-      victory: false,
-    };
-    this.syncRingVisuals();
+  setBossStatus(status: BossStatus | null): void {
+    this.bossStatus = status;
   }
 
   applyWorldShift(dx: number, dz: number): void {
-    this.originOffsetRef.x += dx;
-    this.originOffsetRef.z += dz;
-    for (const wp of this.waypoints) {
-      wp.position[0] -= dx;
-      wp.position[2] -= dz;
-    }
-    this.syncRingVisuals();
+    this.objectives.applyWorldShift(dx, dz);
   }
 
-  registerDroneNeutralized(): void {
-    if (!this.activeMission || this.status.finished) return;
-    if (
-      this.activeMission.objectiveType !== 'dogfight' &&
-      this.activeMission.objectiveType !== 'survival'
-    ) {
-      return;
-    }
-    this.status.completedTargets += 1;
-    this.status.score += 420;
-    if (this.status.completedTargets >= this.status.totalTargets) {
-      this.completeVictory();
+  registerDroneNeutralized(points = 420): void {
+    this.score += points;
+    if (this.objectives.registerEnemyNeutralized()) {
+      gameEvents.emit('objective:completed', { label: 'Target Wave Progress', rewardScore: points });
     }
   }
 
-  registerCrash(reason = 'AIRFRAME LOST'): void {
-    if (!this.activeMission || this.status.finished) return;
-    this.status.finished = true;
-    this.status.victory = false;
-    this.status.failureReason = reason;
+  registerCollectibleBonus(points = 250): void {
+    this.score += points;
   }
 
-  private completeVictory(): void {
-    if (!this.activeMission) return;
-    this.status.finished = true;
-    this.status.victory = true;
-    const timeBonus =
-      this.activeMission.timeLimitSec > 0
-        ? Math.max(0, Math.round(this.status.remainingSec * 14))
-        : 600;
-    this.status.score += timeBonus;
+  triggerCrashFailure(): void {
+    if (this.finished) return;
+    this.finished = true;
+    this.victory = false;
+    this.failureReason = 'AIRFRAME LOST';
   }
 
   update(
     dt: number,
     elapsedTime: number,
-    aircraftPos: THREE.Vector3,
+    playerPos: THREE.Vector3,
     onGround: boolean,
     gearDown: boolean,
     speedKts: number,
-    aiController: AIOpponentController,
-    onCheckpointCleared: () => void
+    aiOpponents: AIOpponentController,
+    onStep?: () => void
   ): MissionRuntimeStatus {
-    if (!this.activeMission || this.status.finished) {
-      return this.status;
+    const mode = this.activeMode;
+    const m = this.activeMission;
+
+    if (!m || mode === 'free_flight' || mode === 'photo_mode') {
+      this.elapsedSec += dt;
+      return {
+        missionId: m?.id ?? mode,
+        completedTargets: 0,
+        totalTargets: 0,
+        elapsedSec: this.elapsedSec,
+        remainingSec: 0,
+        score: this.score,
+        objectiveText:
+          mode === 'photo_mode'
+            ? 'PHOTO STUDIO — [P] OR PAUSE TO CAPTURE'
+            : 'OPEN WORLD FREE FLIGHT — EXPLORE LANDMARKS & AIRSPACE',
+        objectiveStates: [],
+        activeWaypoint: null,
+        distanceToTargetM: 0,
+        limitedHud: false,
+        noRestart: false,
+        bossStatus: null,
+        finished: false,
+        victory: false,
+      };
     }
 
-    this.status.elapsedSec += dt;
-    if (this.activeMission.timeLimitSec > 0) {
-      this.status.remainingSec = Math.max(0, this.activeMission.timeLimitSec - this.status.elapsedSec);
-      if (this.status.remainingSec <= 0) {
-        this.status.finished = true;
-        this.status.victory = false;
-        this.status.failureReason = 'MISSION TIME EXPIRED';
-        return this.status;
+    if (this.finished) {
+      return {
+        missionId: m.id,
+        completedTargets: this.startWaypointCount,
+        totalTargets: this.startWaypointCount,
+        elapsedSec: this.elapsedSec,
+        remainingSec: m.timeLimitSec > 0 ? Math.max(0, m.timeLimitSec - this.elapsedSec) : 0,
+        score: this.score,
+        objectiveText: this.victory ? 'MISSION COMPLETE' : `FAILED: ${this.failureReason ?? 'ABORTED'}`,
+        objectiveStates: [],
+        activeWaypoint: null,
+        distanceToTargetM: 0,
+        limitedHud: m.limitedHud,
+        noRestart: m.noRestart,
+        bossStatus: this.bossStatus,
+        finished: true,
+        victory: this.victory,
+        failureReason: this.failureReason,
+      };
+    }
+
+    this.elapsedSec += dt;
+
+    // Passive score buildup for survival / battle endurance
+    if (mode === 'survival') {
+      this.score += Math.round(dt * 32);
+    }
+
+    const res = this.objectives.update(
+      dt,
+      elapsedTime,
+      playerPos,
+      onGround,
+      gearDown,
+      speedKts,
+      aiOpponents,
+      this.bossStatus,
+      (sfx) => {
+        if (sfx === 'checkpoint') {
+          this.score += 320;
+          onStep?.();
+        } else if (sfx === 'collect') {
+          this.score += 280;
+          gameEvents.emit('audio:sfx', { type: 'collect' });
+          gameEvents.emit('hud:notification', { text: 'AIRBORNE CACHE +280', tone: 'success' });
+        } else if (sfx === 'beacon_ping') {
+          gameEvents.emit('audio:sfx', { type: 'beacon_ping' });
+        }
       }
+    );
+
+    for (const done of res.newlyCompleted) {
+      this.score += done.scoreBonus;
+      gameEvents.emit('objective:completed', {
+        label: done.label,
+        rewardScore: done.scoreBonus,
+      });
     }
 
-    const objType = this.activeMission.objectiveType;
-
-    if (objType === 'dogfight' || objType === 'survival') {
-      this.waypointGroup.visible = false;
-      const nearest = aiController.getNearestAlive(aircraftPos);
-      if (nearest) {
-        this.status.activeWaypoint = [nearest.pos.x, nearest.pos.y, nearest.pos.z];
-        this.status.distanceToTargetM = Math.round(aircraftPos.distanceTo(nearest.pos));
-      } else {
-        this.status.activeWaypoint = null;
-        this.status.distanceToTargetM = 0;
-      }
-      this.status.objectiveText = `${this.activeMission.objectiveSummary} (${this.status.completedTargets}/${this.status.totalTargets})`;
-      return this.status;
+    if (res.failureReason) {
+      this.finished = true;
+      this.victory = false;
+      this.failureReason = res.failureReason;
+    } else if (res.allCompleted) {
+      this.victory = true;
+      this.finished = true;
+      const timeBonus = m.timeLimitSec > 0 ? Math.round((m.timeLimitSec - this.elapsedSec) * 18) : 650;
+      this.score += Math.max(250, timeBonus);
+    } else if (m.timeLimitSec > 0 && this.elapsedSec >= m.timeLimitSec) {
+      this.finished = true;
+      this.victory = false;
+      this.failureReason = 'TIME EXPIRED';
     }
 
-    // Waypoint / Checkpoint / Landing / Recon / Beacon progression
-    const currentWp = this.waypoints[this.waypointIdx];
-    if (!currentWp) return this.status;
-
-    const wpPos = new THREE.Vector3(...currentWp.position);
-    const dist = aircraftPos.distanceTo(wpPos);
-    this.status.activeWaypoint = currentWp.position;
-    this.status.distanceToTargetM = Math.round(dist);
-
-    this.waypointGroup.visible = true;
-    const pulse = 1.0 + Math.sin(elapsedTime * 3.8) * 0.06;
-    this.activeRingMesh.scale.setScalar(pulse);
-    this.activeRingMesh.rotation.z = elapsedTime * 0.6;
-
-    const isFinalLandingGate =
-      objType === 'landing' && this.waypointIdx === this.waypoints.length - 1;
-
-    if (isFinalLandingGate) {
-      const flatDist = Math.hypot(aircraftPos.x - wpPos.x, aircraftPos.z - wpPos.z);
-      const safeTouchdown = onGround && gearDown && flatDist < currentWp.radius * 1.8 && speedKts < 185;
-      this.status.objectiveText = gearDown
-        ? 'TOUCH DOWN ON RUNWAY ZONE'
-        : 'EXTEND LANDING GEAR [G] & REDUCE THROTTLE';
-      if (safeTouchdown) {
-        this.status.completedTargets += 1;
-        this.status.score += 1250;
-        onCheckpointCleared();
-        this.completeVictory();
-      }
-      return this.status;
-    }
-
-    if (dist <= currentWp.radius) {
-      this.status.completedTargets += 1;
-      this.status.score += 380;
-      this.waypointIdx += 1;
-      onCheckpointCleared();
-      if (this.waypointIdx >= this.waypoints.length) {
-        this.completeVictory();
-      } else {
-        this.syncRingVisuals();
-      }
-    }
-
-    const label = currentWp.label ? `${currentWp.label} ` : '';
-    this.status.objectiveText = `${label}(${this.status.completedTargets}/${this.status.totalTargets})`;
-    return this.status;
-  }
-
-  private syncRingVisuals(): void {
-    const cur = this.waypoints[this.waypointIdx];
-    if (!cur) {
-      this.waypointGroup.visible = false;
-      return;
-    }
-    this.waypointGroup.visible = true;
-    this.activeRingMesh.position.set(...cur.position);
-    this.beaconBeam.position.set(cur.position[0], cur.position[1], cur.position[2]);
-
-    const nxt = this.waypoints[this.waypointIdx + 1];
-    if (nxt) {
-      this.nextRingMesh.visible = true;
-      this.nextRingMesh.position.set(...nxt.position);
-      this.activeRingMesh.lookAt(nxt.position[0], cur.position[1], nxt.position[2]);
-    } else {
-      this.nextRingMesh.visible = false;
-    }
+    return {
+      missionId: m.id,
+      completedTargets: res.completedCount,
+      totalTargets: res.totalCount,
+      elapsedSec: this.elapsedSec,
+      remainingSec: m.timeLimitSec > 0 ? Math.max(0, m.timeLimitSec - this.elapsedSec) : 0,
+      score: this.score,
+      objectiveText: res.activeLabel,
+      objectiveStates: res.objectiveStates,
+      activeWaypoint: res.activeWaypoint,
+      distanceToTargetM: res.distanceToTargetM,
+      beaconSignalStrength: res.beaconSignalStrength,
+      limitedHud: m.limitedHud,
+      noRestart: m.noRestart,
+      bossStatus: this.bossStatus,
+      finished: this.finished,
+      victory: this.victory,
+      failureReason: this.failureReason,
+    };
   }
 
   dispose(): void {
-    this.scene.remove(this.waypointGroup);
-    this.activeRingMesh.geometry.dispose();
-    (this.activeRingMesh.material as THREE.Material).dispose();
-    this.nextRingMesh.geometry.dispose();
-    (this.nextRingMesh.material as THREE.Material).dispose();
-    this.beaconBeam.geometry.dispose();
-    (this.beaconBeam.material as THREE.Material).dispose();
+    this.objectives.dispose();
   }
 }

@@ -8,6 +8,12 @@ export class AircraftController {
   public rig: LoadedAircraftRig | null = null;
   private gearDeployed = false;
   private gearBlend = 0; // 0 = retracted, 1 = deployed
+  private trailColor = 0xe6f1ff;
+  private vaporConeMesh: THREE.Mesh | null = null;
+  private vaporConeMat: THREE.MeshBasicMaterial | null = null;
+  private contactShadowMesh: THREE.Mesh | null = null;
+  private contactShadowMat: THREE.MeshBasicMaterial | null = null;
+  private contactShadowTex: THREE.CanvasTexture | null = null;
   private wingtipTrails: {
     line: THREE.Line;
     positions: Float32Array;
@@ -15,13 +21,64 @@ export class AircraftController {
     material: THREE.LineBasicMaterial;
   }[] = [];
 
+  setTrailColor(hexColor: string): void {
+    const col = new THREE.Color(hexColor);
+    this.trailColor = col.getHex();
+    for (const tr of this.wingtipTrails) {
+      tr.material.color.setHex(this.trailColor);
+    }
+  }
+
   attachRig(rig: LoadedAircraftRig, scene: THREE.Scene, startGearDown: boolean): void {
     this.detachRig(scene);
     this.rig = rig;
     this.gearDeployed = startGearDown;
     this.gearBlend = startGearDown ? 1 : 0;
     this.applyGearPose(this.gearBlend);
+
+    // Transonic Mach ~1.0 Prandtl-Glauert vapor shock cone
+    const coneGeo = new THREE.ConeGeometry(4.2, 6.0, 24, 1, true);
+    coneGeo.rotateX(Math.PI / 2);
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: 0xeef6ff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+    coneMesh.position.set(0, 0.25, 1.35);
+    coneMesh.visible = false;
+    rig.root.add(coneMesh);
+    this.vaporConeMesh = coneMesh;
+    this.vaporConeMat = coneMat;
+
     scene.add(rig.root);
+
+    // Soft Ground Contact Shadow projected onto runway/carrier deck below aircraft
+    const shCanvas = document.createElement('canvas');
+    shCanvas.width = 128;
+    shCanvas.height = 128;
+    const ctx = shCanvas.getContext('2d')!;
+    const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(0,0,0,0.68)');
+    grad.addColorStop(0.55, 'rgba(0,0,0,0.28)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    this.contactShadowTex = new THREE.CanvasTexture(shCanvas);
+    this.contactShadowMat = new THREE.MeshBasicMaterial({
+      map: this.contactShadowTex,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const shGeo = new THREE.PlaneGeometry(15, 19);
+    shGeo.rotateX(-Math.PI / 2);
+    this.contactShadowMesh = new THREE.Mesh(shGeo, this.contactShadowMat);
+    this.contactShadowMesh.renderOrder = 2;
+    scene.add(this.contactShadowMesh);
 
     // Wingtip condensation ribbon trails
     for (let i = 0; i < 2; i++) {
@@ -29,7 +86,7 @@ export class AircraftController {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       const mat = new THREE.LineBasicMaterial({
-        color: 0xe6f1ff,
+        color: this.trailColor,
         transparent: true,
         opacity: 0.0,
         depthWrite: false,
@@ -44,6 +101,22 @@ export class AircraftController {
   }
 
   detachRig(scene: THREE.Scene): void {
+    if (this.vaporConeMesh && this.rig) {
+      this.rig.root.remove(this.vaporConeMesh);
+      this.vaporConeMesh.geometry.dispose();
+      this.vaporConeMat?.dispose();
+      this.vaporConeMesh = null;
+      this.vaporConeMat = null;
+    }
+    if (this.contactShadowMesh) {
+      scene.remove(this.contactShadowMesh);
+      this.contactShadowMesh.geometry.dispose();
+      this.contactShadowMat?.dispose();
+      this.contactShadowTex?.dispose();
+      this.contactShadowMesh = null;
+      this.contactShadowMat = null;
+      this.contactShadowTex = null;
+    }
     if (this.rig) {
       scene.remove(this.rig.root);
       this.rig = null;
@@ -82,13 +155,30 @@ export class AircraftController {
     speedKts: number,
     gForce: number,
     cameraPos: THREE.Vector3,
-    assetManager: { setRigLOD: (rig: LoadedAircraftRig, dist: number) => void }
+    assetManager: { setRigLOD: (rig: LoadedAircraftRig, dist: number) => void },
+    groundHeightAtPos = 0
   ): void {
     if (!this.rig) return;
 
     this.rig.root.position.copy(position);
     this.rig.root.quaternion.copy(quaternion);
     this.rig.mixer.update(dt);
+
+    // Grounded Contact Shadow projection near runway / carrier deck
+    if (this.contactShadowMesh && this.contactShadowMat) {
+      const agl = Math.max(0, position.y - groundHeightAtPos);
+      if (agl < 65) {
+        this.contactShadowMesh.visible = true;
+        this.contactShadowMesh.position.set(position.x, groundHeightAtPos + 0.08, position.z);
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(quaternion);
+        this.contactShadowMesh.rotation.y = Math.atan2(forward.x, forward.z);
+        const spread = 1 + agl * 0.025;
+        this.contactShadowMesh.scale.set(spread, 1, spread);
+        this.contactShadowMat.opacity = Math.max(0, (1 - agl / 65) * 0.72);
+      } else {
+        this.contactShadowMesh.visible = false;
+      }
+    }
 
     // Distance-based LOD switch
     const camDist = position.distanceTo(cameraPos);
@@ -134,6 +224,22 @@ export class AircraftController {
     const strobe = Math.sin(elapsedTime * 5.2) > 0.78 ? 2.4 : 0.5;
     for (const l of this.rig.navPointLights) {
       l.intensity = strobe;
+    }
+
+    // Transonic Mach ~1.0 vapor cone envelope
+    if (this.vaporConeMesh && this.vaporConeMat) {
+      const mach = speedKts / 661.5;
+      const distFromSonic = Math.abs(mach - 1.02);
+      if (distFromSonic < 0.14 && !this.gearDeployed) {
+        const strength = (1.0 - distFromSonic / 0.14) * (boostActive ? 0.36 : 0.22);
+        this.vaporConeMat.opacity = strength;
+        const pulse = 0.94 + Math.sin(elapsedTime * 34) * 0.06;
+        this.vaporConeMesh.scale.set(pulse, pulse, 1.0 + strength * 0.45);
+        this.vaporConeMesh.visible = strength > 0.015;
+      } else {
+        this.vaporConeMesh.visible = false;
+        this.vaporConeMat.opacity = 0;
+      }
     }
 
     // Wingtip condensation trails during high-G turns or high speed

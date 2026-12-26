@@ -1,5 +1,6 @@
 export class PauseModal {
   public readonly el: HTMLDivElement;
+  private restartBtn: HTMLButtonElement;
 
   constructor(handlers: {
     onResume: () => void;
@@ -35,10 +36,11 @@ export class PauseModal {
         fn();
       });
       list.appendChild(btn);
+      return btn;
     };
 
     add('Resume', true, handlers.onResume);
-    add('Restart Sortie', false, handlers.onRestart);
+    this.restartBtn = add('Restart Sortie', false, handlers.onRestart);
     add('Settings', false, handlers.onSettings);
     add('Exit Mission', false, handlers.onExitMission);
 
@@ -46,7 +48,9 @@ export class PauseModal {
     this.el.appendChild(frame);
   }
 
-  setVisible(visible: boolean): void {
+  setVisible(visible: boolean, noRestart = false): void {
+    this.restartBtn.disabled = noRestart;
+    this.restartBtn.title = noRestart ? 'Restart disabled during No Second Chance missions' : '';
     this.el.classList.toggle('hidden', !visible);
   }
 }

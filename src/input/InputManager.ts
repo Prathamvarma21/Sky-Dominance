@@ -23,6 +23,7 @@ export class InputManager {
   private onPauseToggle?: () => void;
   private onResetAircraft?: () => void;
   private onActionPress?: () => void;
+  private onFlarePress?: () => void;
   private onOrbitDrag?: (dx: number, dy: number) => void;
   private onOrbitZoom?: (delta: number) => void;
 
@@ -38,6 +39,7 @@ export class InputManager {
       onPauseToggle: () => void;
       onResetAircraft: () => void;
       onActionPress: () => void;
+      onFlarePress?: () => void;
       onOrbitDrag: (dx: number, dy: number) => void;
       onOrbitZoom: (delta: number) => void;
     }
@@ -48,6 +50,7 @@ export class InputManager {
     this.onPauseToggle = callbacks.onPauseToggle;
     this.onResetAircraft = callbacks.onResetAircraft;
     this.onActionPress = callbacks.onActionPress;
+    this.onFlarePress = callbacks.onFlarePress;
     this.onOrbitDrag = callbacks.onOrbitDrag;
     this.onOrbitZoom = callbacks.onOrbitZoom;
 
@@ -114,6 +117,7 @@ export class InputManager {
       else if (code === b.landingGear) this.onLandingGear?.();
       else if (code === b.pause || code === 'KeyP') this.onPauseToggle?.();
       else if (code === 'KeyR') this.onResetAircraft?.();
+      else if (code === 'KeyF') this.onFlarePress?.();
       else if (code === b.action) this.onActionPress?.();
     }
     this.keysDown.add(code);

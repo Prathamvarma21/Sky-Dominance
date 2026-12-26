@@ -224,7 +224,8 @@ export class AudioManager {
     boostActive: boolean,
     onGround: boolean,
     rainIntensity: number,
-    hangarMode: boolean
+    hangarMode: boolean,
+    twinEngine = true
   ): void {
     if (!this.ctx || !this.initialized) return;
     const t = this.ctx.currentTime;
@@ -240,8 +241,9 @@ export class AudioManager {
 
     const rpm = Math.max(0.15, throttle);
     const speedRatio = Math.min(1.4, speedKts / 900);
-    this.turbineOsc?.frequency.setTargetAtTime(92 + rpm * 165 + (boostActive ? 55 : 0), t, 0.08);
-    this.turbineSubOsc?.frequency.setTargetAtTime(46 + rpm * 82, t, 0.08);
+    const pitchScale = twinEngine ? 0.94 : 1.15;
+    this.turbineOsc?.frequency.setTargetAtTime((92 + rpm * 165 + (boostActive ? 55 : 0)) * pitchScale, t, 0.08);
+    this.turbineSubOsc?.frequency.setTargetAtTime((46 + rpm * 82) * (twinEngine ? 0.9 : 1.08), t, 0.08);
     this.turbineFilter?.frequency.setTargetAtTime(340 + rpm * 950 + (boostActive ? 650 : 0), t, 0.08);
     this.turbineGain?.gain.setTargetAtTime(0.055 + rpm * 0.075, t, 0.08);
 
@@ -269,6 +271,11 @@ export class AudioManager {
       | 'thunder'
       | 'mission_win'
       | 'mission_fail'
+      | 'boss_warn'
+      | 'beacon_ping'
+      | 'radio_beep'
+      | 'collect'
+      | 'flare'
   ): void {
     if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
@@ -340,6 +347,26 @@ export class AudioManager {
       case 'mission_fail':
         playTone(340, 180, 0.35, 'sawtooth', 0.24, 0);
         playTone(220, 110, 0.48, 'sawtooth', 0.22, 0.22);
+        break;
+      case 'boss_warn':
+        playTone(220, 110, 0.28, 'sawtooth', 0.26, 0);
+        playTone(220, 110, 0.28, 'sawtooth', 0.26, 0.32);
+        playTone(330, 165, 0.4, 'square', 0.22, 0.64);
+        break;
+      case 'beacon_ping':
+        playTone(1240, 1240, 0.09, 'sine', 0.14, 0);
+        break;
+      case 'radio_beep':
+        playTone(1680, 1420, 0.055, 'sine', 0.1, 0);
+        break;
+      case 'collect':
+        playTone(660, 990, 0.14, 'triangle', 0.2, 0);
+        playTone(990, 1320, 0.16, 'sine', 0.18, 0.07);
+        break;
+      case 'flare':
+        playTone(920, 320, 0.09, 'sawtooth', 0.18, 0);
+        playTone(1040, 380, 0.09, 'sawtooth', 0.16, 0.08);
+        playTone(880, 290, 0.1, 'sawtooth', 0.15, 0.16);
         break;
     }
   }

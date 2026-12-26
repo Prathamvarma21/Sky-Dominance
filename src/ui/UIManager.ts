@@ -1,9 +1,9 @@
-import { getMissionById } from '../config/campaignMissions.ts';
 import { ENVIRONMENTS_CATALOG } from '../config/environmentsCatalog.ts';
 import type { Engine } from '../core/Engine.ts';
 import { gameEvents } from '../core/EventBus.ts';
 import type { MissionDefinition, MissionRuntimeStatus } from '../types/mission.ts';
 import type { ScreenRoute, TelemetrySnapshot } from '../types/state.ts';
+import { BriefingView } from './components/BriefingView.ts';
 import { CampaignView } from './components/CampaignView.ts';
 import { ChallengesView } from './components/ChallengesView.ts';
 import { CinematicLoader } from './components/CinematicLoader.ts';
@@ -15,6 +15,7 @@ import { MainMenu } from './components/MainMenu.ts';
 import { PauseModal } from './components/PauseModal.ts';
 import { ResultScreen } from './components/ResultScreen.ts';
 import { SettingsModal } from './components/SettingsModal.ts';
+import { WorldMapView } from './components/WorldMapView.ts';
 
 export class UIManager {
   public currentRoute: ScreenRoute = 'loading';
@@ -24,8 +25,10 @@ export class UIManager {
   private mainMenu: MainMenu;
   private hangarView: HangarView;
   private campaignView: CampaignView;
+  private briefingView: BriefingView;
   private modesView: FlightModesView;
   private challengesView: ChallengesView;
+  private worldMapView: WorldMapView;
   private hud: FlightHUD;
   private settingsModal: SettingsModal;
   private pauseModal: PauseModal;
@@ -36,6 +39,8 @@ export class UIManager {
   private landscapePrompt: LandscapePrompt;
 
   private lastTelemetry: TelemetrySnapshot | null = null;
+  private activeChallengeId: string | undefined;
+  private activeDailyFlag = false;
 
   constructor(
     private uiRoot: HTMLElement,
@@ -54,6 +59,8 @@ export class UIManager {
         const envId = this.engine.activeEnvironmentId;
         const env = ENVIRONMENTS_CATALOG[envId];
         void this.withBusyFeedback('LAUNCHING FREE FLIGHT AIRSPACE...', async () => {
+          this.activeChallengeId = undefined;
+          this.activeDailyFlag = false;
           await this.engine.startFlightSortie({
             mode: 'free_flight',
             mission: null,
@@ -69,7 +76,6 @@ export class UIManager {
       onHoverSfx: hoverSfx,
       onClickSfx: clickSfx,
       onExitPrompt: () => {
-        // Return focus smoothly to live 3D aircraft showcase
         this.hangarToggleShowcase();
       },
     });
@@ -91,6 +97,8 @@ export class UIManager {
         const envId = this.engine.activeEnvironmentId;
         const env = ENVIRONMENTS_CATALOG[envId];
         void this.withBusyFeedback('LAUNCHING FREE FLIGHT...', async () => {
+          this.activeChallengeId = undefined;
+          this.activeDailyFlag = false;
           await this.engine.startFlightSortie({
             mode: 'free_flight',
             mission: null,
@@ -106,21 +114,35 @@ export class UIManager {
       onClickSfx: clickSfx,
     });
 
-    this.campaignView = new CampaignView(this.engine.progression, {
+    this.briefingView = new BriefingView(this.engine.progression, {
+      onLaunchMission: (m) => void this.launchMission(m),
+      onOpenHangar: () => void this.goToRoute('hangar'),
+      onBack: () => void this.goToRoute('campaign'),
+      onClickSfx: clickSfx,
+    });
+
+    this.campaignView = new CampaignView(this.engine.progression, this.engine.campaignManager, {
+      onOpenBriefing: (m) => {
+        this.briefingView.setMission(m);
+        void this.goToRoute('briefing');
+      },
       onLaunchMission: (m) => void this.launchMission(m),
       onBack: () => void this.goToRoute('main_menu'),
       onClickSfx: clickSfx,
     });
 
     this.modesView = new FlightModesView({
-      onLaunchFreeMode: ({ mode, envId, weatherId, startAirborne }) => {
+      onLaunchFreeMode: ({ mode, envId, weatherId, startAirborne, aiDifficulty }) => {
         void this.withBusyFeedback('INITIALIZING THEATER & TERRAIN...', async () => {
+          this.activeChallengeId = undefined;
+          this.activeDailyFlag = false;
           await this.engine.startFlightSortie({
             mode,
             mission: null,
             envId,
             weatherId,
             startAirborne,
+            aiDifficulty,
           });
           this.hud.syncWeather(weatherId);
           await this.goToRoute('gameplay');
@@ -131,7 +153,33 @@ export class UIManager {
       onClickSfx: clickSfx,
     });
 
-    this.challengesView = new ChallengesView(this.engine.progression, {
+    this.challengesView = new ChallengesView(this.engine.progression, this.engine.challengeManager, {
+      onLaunchChallenge: (m) => {
+        const isDaily = m.id.startsWith('daily_');
+        void this.launchMission(m, isDaily ? m.id : m.id, isDaily);
+      },
+      onBack: () => void this.goToRoute('main_menu'),
+      onClickSfx: clickSfx,
+    });
+
+    this.worldMapView = new WorldMapView(this.engine.progression, {
+      onDeployToLocation: (loc) => {
+        const env = ENVIRONMENTS_CATALOG[loc.environmentId];
+        void this.withBusyFeedback(`DEPLOYING TO ${loc.name.toUpperCase()}...`, async () => {
+          this.activeChallengeId = undefined;
+          this.activeDailyFlag = false;
+          await this.engine.startFlightSortie({
+            mode: 'free_flight',
+            mission: null,
+            envId: loc.environmentId,
+            weatherId: env.defaultWeather,
+            startAirborne: true,
+            spawnOverride: [loc.position[0], Math.max(240, loc.spawnAltitudeM), loc.position[1] + 550],
+          });
+          this.hud.syncWeather(env.defaultWeather);
+          await this.goToRoute('gameplay');
+        });
+      },
       onBack: () => void this.goToRoute('main_menu'),
       onClickSfx: clickSfx,
     });
@@ -151,6 +199,20 @@ export class UIManager {
         this.engine.aircraftController.setGearTarget(down);
         this.engine.audio.playSfx('gear');
       },
+      onPhotoFreezeToggle: (frozen) => {
+        this.engine.paused = frozen;
+      },
+      onPhotoFovChange: (fov) => {
+        this.engine.setPhotoFov(fov);
+      },
+      onPhotoExposureChange: (val) => {
+        this.engine.setPhotoExposure(val);
+      },
+      onPhotoCapture: (filterCss) => this.engine.capturePhotoScreenshot(filterCss),
+      getUnlockedPhotoFilters: () =>
+        this.engine.progression.data.developerAllUnlocked
+          ? ['filter_natural', 'filter_golden', 'filter_teal', 'filter_noir', 'filter_nvg']
+          : this.engine.progression.data.unlockedPhotoFilters,
     });
 
     this.settingsModal = new SettingsModal(this.engine.settings, this.engine.qualityManager, {
@@ -164,6 +226,11 @@ export class UIManager {
       onRequestGyroPermission: () => this.engine.input.enableGyroscopeIfPermitted(),
       onResetProgress: async () => {
         await this.engine.progression.resetAll();
+        this.mainMenu.refresh();
+      },
+      getDevUnlockAll: () => this.engine.progression.data.developerAllUnlocked,
+      onToggleDevUnlockAll: (enabled) => {
+        this.engine.progression.setDeveloperAllUnlocked(enabled);
         this.mainMenu.refresh();
       },
       onClickSfx: clickSfx,
@@ -190,9 +257,13 @@ export class UIManager {
 
     this.resultScreen = new ResultScreen({
       onNextMission: (nextId) => {
-        const nextM = getMissionById(nextId);
-        if (nextM) void this.launchMission(nextM);
-        else void this.engine.enterHangarMode(false).then(() => void this.goToRoute('main_menu'));
+        const nextM = this.engine.campaignManager.getMissionById(nextId);
+        if (nextM) {
+          this.briefingView.setMission(nextM);
+          void this.goToRoute('briefing');
+        } else {
+          void this.engine.enterHangarMode(false).then(() => void this.goToRoute('main_menu'));
+        }
       },
       onReplay: () => {
         void this.engine.restartCurrentSortie().then(() => void this.goToRoute('gameplay'));
@@ -222,8 +293,10 @@ export class UIManager {
       this.mainMenu.el,
       this.hangarView.el,
       this.campaignView.el,
+      this.briefingView.el,
       this.modesView.el,
       this.challengesView.el,
+      this.worldMapView.el,
       this.hud.el,
       this.engine.mobileControls.container,
       this.pauseModal.el,
@@ -282,13 +355,34 @@ export class UIManager {
     gameEvents.on('hud:notification', ({ text }) => {
       this.hud.showToast(text);
     });
+    gameEvents.on('combat:hud', (combatHud) => {
+      this.hud.updateCombatHud(combatHud);
+    });
+    gameEvents.on('dialogue:subtitle', (payload) => {
+      this.hud.showSubtitle(payload);
+    });
+    gameEvents.on('objective:completed', ({ label, rewardScore }) => {
+      this.hud.showRewardToast(`OBJECTIVE CLEARED: ${label}${rewardScore ? ` +${rewardScore}` : ''}`);
+    });
+    gameEvents.on('reward:toast', ({ credits, xp, label }) => {
+      this.hud.showRewardToast(`${label} (+${credits} CR • +${xp} XP)`);
+    });
+    gameEvents.on('audio:sfx', ({ type }) => {
+      this.engine.audio.playSfx(type);
+    });
     gameEvents.on('asset:error', ({ title, message, path }) => {
       this.showAssetError(title, message, path);
     });
     gameEvents.on('mission:ended', (status: MissionRuntimeStatus) => {
       const m = this.engine.missions.activeMission;
       const modeKey = m ? m.id : this.engine.activeMode;
-      const rewards = this.engine.progression.recordMissionResult(m, status, modeKey);
+      const rewards = this.engine.progression.recordMissionResult(
+        m,
+        status,
+        modeKey,
+        this.activeChallengeId,
+        this.activeDailyFlag
+      );
       this.engine.mobileControls.setVisible(false);
       this.resultScreen.showResult(m, status, rewards);
       this.currentRoute = 'result';
@@ -313,18 +407,23 @@ export class UIManager {
   private async withBusyFeedback(label: string, fn: () => Promise<void>): Promise<void> {
     this.busyLabelEl.textContent = label;
     this.busyOverlay.classList.remove('hidden');
-    // Yield two rAF ticks so browser paints active spinner cleanly before synchronous GLB/texture work
     await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
     try {
       await fn();
     } catch {
-      // Handled via assetErrorModal or warning logs
+      // Handled via assetErrorModal
     } finally {
       this.busyOverlay.classList.add('hidden');
     }
   }
 
-  async launchMission(mission: MissionDefinition): Promise<void> {
+  async launchMission(
+    mission: MissionDefinition,
+    challengeId?: string,
+    isDaily = false
+  ): Promise<void> {
+    this.activeChallengeId = challengeId;
+    this.activeDailyFlag = isDaily;
     const env = ENVIRONMENTS_CATALOG[mission.environmentId];
     await this.withBusyFeedback(`DEPLOYING: ${mission.title.toUpperCase()}...`, async () => {
       await this.engine.startFlightSortie({
@@ -343,7 +442,7 @@ export class UIManager {
     if (this.currentRoute !== 'gameplay' && this.currentRoute !== 'paused') return;
     const nextPaused = forceState ?? !this.engine.paused;
     this.engine.paused = nextPaused;
-    this.pauseModal.setVisible(nextPaused);
+    this.pauseModal.setVisible(nextPaused, Boolean(this.engine.missions.activeMission?.noRestart));
     this.engine.mobileControls.setVisible(!nextPaused && !this.engine.photoMode);
     this.currentRoute = nextPaused ? 'paused' : 'gameplay';
     if (!nextPaused) {
@@ -364,22 +463,34 @@ export class UIManager {
     this.mainMenu.setVisible(route === 'main_menu');
     this.hangarView.setVisible(route === 'hangar');
     this.campaignView.setVisible(route === 'campaign');
+    this.briefingView.setVisible(route === 'briefing');
     this.modesView.setVisible(route === 'modes');
     this.challengesView.setVisible(route === 'challenges');
+    this.worldMapView.setVisible(route === 'world_map');
     this.hud.setVisible(route === 'gameplay' || route === 'paused', this.engine.photoMode);
     this.settingsModal.setVisible(false);
-    this.pauseModal.setVisible(route === 'paused');
+    this.pauseModal.setVisible(route === 'paused', Boolean(this.engine.missions.activeMission?.noRestart));
 
-    // Pause background Hangar 3D GPU load when full-screen menu panels obscure it
     this.engine.pauseBackgroundRender =
-      route === 'campaign' || route === 'modes' || route === 'challenges';
+      route === 'campaign' ||
+      route === 'briefing' ||
+      route === 'modes' ||
+      route === 'challenges' ||
+      route === 'world_map';
 
     if (route === 'gameplay') {
-      // Clear any focused HTML button so Spacebar never fires Ghost Clicks during combat
       (document.activeElement as HTMLElement | null)?.blur?.();
     }
 
-    if (route === 'main_menu' || route === 'hangar' || route === 'campaign' || route === 'modes' || route === 'challenges') {
+    if (
+      route === 'main_menu' ||
+      route === 'hangar' ||
+      route === 'campaign' ||
+      route === 'briefing' ||
+      route === 'modes' ||
+      route === 'challenges' ||
+      route === 'world_map'
+    ) {
       if (this.engine.sceneMode !== 'hangar') {
         await this.engine.enterHangarMode(route === 'hangar').catch(() => {});
       } else {
@@ -392,6 +503,8 @@ export class UIManager {
     if (this.currentRoute === 'settings') {
       this.settingsModal.setVisible(false);
       void this.goToRoute(this.previousRoute);
+    } else if (this.currentRoute === 'briefing') {
+      void this.goToRoute('campaign');
     } else if (this.currentRoute === 'gameplay') {
       this.togglePause(true);
     } else if (this.currentRoute === 'paused') {

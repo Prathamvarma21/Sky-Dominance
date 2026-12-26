@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import skyVert from '../shaders/sky.vert.glsl?raw';
 import skyFrag from '../shaders/sky.frag.glsl?raw';
 import oceanVert from '../shaders/ocean.vert.glsl?raw';
 import oceanFrag from '../shaders/ocean.frag.glsl?raw';
-import type { AssetManager } from '../core/AssetManager.ts';
+import { normalizeWorldGLB, type AssetManager } from '../core/AssetManager.ts';
 import type { RenderingEngine } from '../core/RenderingEngine.ts';
 import type { EnvironmentSpec, WeatherId, WeatherStateParams } from '../types/environment.ts';
 import type { GraphicsSettings } from '../types/settings.ts';
@@ -45,6 +44,8 @@ export class EnvironmentManager {
   private propsBuildGeneration = 0;
   private runwayMaterial: THREE.MeshStandardMaterial | null = null;
   private carrierGroup: THREE.Group | null = null;
+  private animatedRadarDishes: THREE.Object3D[] = [];
+  private windsockCone: THREE.Mesh | null = null;
   private envSpec: EnvironmentSpec;
   private activeWeatherId: WeatherId;
 
@@ -106,10 +107,13 @@ export class EnvironmentManager {
       vertexShader: oceanVert,
       fragmentShader: oceanFrag,
       uniforms: this.oceanUniforms,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
     });
     this.oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
     this.oceanMesh.visible = envSpec.hasOcean;
-    this.oceanMesh.position.y = envSpec.waterLevel;
+    this.oceanMesh.position.y = envSpec.waterLevel - 0.35;
     scene.add(this.oceanMesh);
 
     scene.add(this.propsGroup);
@@ -194,7 +198,19 @@ export class EnvironmentManager {
     while (this.propsGroup.children.length > 0) {
       const child = this.propsGroup.children[0];
       this.propsGroup.remove(child);
+      if (child.userData?.sharedGLB) {
+        child.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            mats.forEach((m) => {
+              if (m?.userData?.localClone) m.dispose();
+            });
+          }
+        });
+        continue;
+      }
       child.traverse((obj) => {
+        if (obj.userData?.sharedGLB) return;
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
           obj.geometry.dispose();
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -204,6 +220,58 @@ export class EnvironmentManager {
     }
     this.runwayMaterial = null;
     this.carrierGroup = null;
+    this.animatedRadarDishes = [];
+    this.windsockCone = null;
+  }
+
+  private async spawnNormalizedLandmarkGLB(
+    parent: THREE.Object3D,
+    url: string,
+    longestM: number,
+    position: [number, number, number],
+    rotationY = 0,
+    gen?: number
+  ): Promise<THREE.Group | null> {
+    try {
+      const gltf = await this.assets.loadGLB(url);
+      if (gen !== undefined && gen !== this.propsBuildGeneration) return null;
+      const clone = gltf.scene.clone(true);
+      clone.userData.sharedGLB = true;
+      clone.traverse((o) => {
+        o.userData.sharedGLB = true;
+        if (o instanceof THREE.Mesh) {
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          const replaced = mats.map((mat) => {
+            // Convert unlit (KHR_materials_unlit e.g. military_hangar) so structures receive sun, fog & shadows
+            if (mat instanceof THREE.MeshBasicMaterial) {
+              const lit = new THREE.MeshStandardMaterial({
+                map: mat.map,
+                color: mat.color.clone(),
+                transparent: mat.transparent,
+                opacity: mat.opacity,
+                side: mat.side,
+                roughness: 0.78,
+                metalness: 0.18,
+              });
+              lit.userData.localClone = true;
+              return lit;
+            }
+            return mat;
+          });
+          o.material = Array.isArray(o.material) ? replaced : replaced[0];
+        }
+      });
+      normalizeWorldGLB(clone, longestM, { groundAtZero: true });
+      const holder = new THREE.Group();
+      holder.userData.sharedGLB = true;
+      holder.add(clone);
+      holder.position.set(...position);
+      holder.rotation.y = rotationY;
+      parent.add(holder);
+      return holder;
+    } catch {
+      return null;
+    }
   }
 
   private createRunwayMarkingsDecal(): THREE.CanvasTexture {
@@ -280,7 +348,7 @@ export class EnvironmentManager {
 
     if (envSpec.hasTrees) {
       const totalPerSpecies =
-        graphics.preset === 'LOW' ? 320 : graphics.preset === 'MEDIUM' ? 820 : 1650;
+        graphics.preset === 'LOW' ? 360 : graphics.preset === 'MEDIUM' ? 980 : 2100;
 
       for (let spIdx = 0; spIdx < treeUrls.length; spIdx++) {
         try {
@@ -335,10 +403,10 @@ export class EnvironmentManager {
             const slope = Math.hypot(hx - y, hz - y) / 12;
             if (slope > 0.72) continue;
 
-            const sc = 0.72 + ((seed * 19) % 100) / 110;
-            dummy.position.set(x, y - 0.8, z);
+            const sc = 0.78 + ((seed * 19) % 100) / 115;
+            dummy.position.set(x, y - 0.9, z);
             dummy.rotation.set(0, (seed % 360) * (Math.PI / 180), 0);
-            dummy.scale.set(sc, sc * (0.88 + (seed % 25) / 80), sc);
+            dummy.scale.set(sc * 0.74, sc * (1.06 + (seed % 25) / 70), sc * 0.74);
             dummy.updateMatrix();
             transforms.push(dummy.matrix.clone());
           }
@@ -379,7 +447,7 @@ export class EnvironmentManager {
         rockSub.push({ geo: g, mat });
       });
 
-      const boulderCount = graphics.preset === 'LOW' ? 90 : 220;
+      const boulderCount = graphics.preset === 'LOW' ? 110 : 310;
       const bTransforms: THREE.Matrix4[] = [];
       for (let i = 0; i < boulderCount * 3 && bTransforms.length < boulderCount; i++) {
         const ang = (i * 2.39996 + 1.1) % (Math.PI * 2);
@@ -390,10 +458,11 @@ export class EnvironmentManager {
         const y = sampleTerrainHeight(x, z, envSpec.id, envSpec.terrainAmplitude, envSpec.terrainFrequency);
         if (y <= envSpec.waterLevel + 1) continue;
 
-        const sc = 0.8 + ((i * 31) % 100) / 45;
-        dummy.position.set(x, y - 0.5, z);
+        const isCliffOutcrop = i % 4 === 0;
+        const sc = isCliffOutcrop ? 3.2 + ((i * 29) % 100) / 28 : 0.85 + ((i * 31) % 100) / 45;
+        dummy.position.set(x, y - (isCliffOutcrop ? 2.4 : 0.5), z);
         dummy.rotation.set((i % 7) * 0.2, i * 0.7, (i % 5) * 0.15);
-        dummy.scale.set(sc * 1.3, sc * 0.85, sc);
+        dummy.scale.set(sc * 1.35, sc * (isCliffOutcrop ? 1.1 : 0.85), sc);
         dummy.updateMatrix();
         bTransforms.push(dummy.matrix.clone());
       }
@@ -452,9 +521,9 @@ export class EnvironmentManager {
       roughnessMap: aspRough ?? null,
       aoMap: aspAo ?? null,
       color: '#cfd4da',
-      roughness: 0.78,
-      metalness: 0.04,
-      envMapIntensity: 0.65,
+      roughness: 0.56,
+      metalness: 0.08,
+      envMapIntensity: 0.92,
     });
     this.runwayMaterial = runwayMat;
 
@@ -522,7 +591,7 @@ export class EnvironmentManager {
       airfield.add(papi);
     }
 
-    // Control Tower & Steel Hardened Aircraft Shelters
+    // Control Tower, Airport Terminal, Military Hangars, Radar Array & Animated Windsock (real 3D GLBs)
     const steelMat = new THREE.MeshStandardMaterial({
       map: steelAlb ?? null,
       normalMap: steelNorm ?? null,
@@ -530,29 +599,41 @@ export class EnvironmentManager {
       metalness: 0.62,
       roughness: 0.56,
     });
-    const towerStem = new THREE.Mesh(new THREE.BoxGeometry(11, 34, 11), apronMat);
-    towerStem.position.set(132, 17, -95);
-    const towerCab = new THREE.Mesh(
-      new THREE.CylinderGeometry(9.5, 7.5, 7.5, 8),
-      new THREE.MeshStandardMaterial({
-        color: '#22303c',
-        emissive: '#fbbf24',
-        emissiveIntensity: 0.35,
-        metalness: 0.6,
-        roughness: 0.18,
-      })
-    );
-    towerCab.position.set(132, 37, -95);
-    const shelterGeo = new THREE.CylinderGeometry(16, 16, 36, 12, 1, false, 0, Math.PI);
-    shelterGeo.rotateZ(Math.PI / 2);
-    shelterGeo.rotateY(Math.PI / 2);
-    for (const sz of [10, 75, 140]) {
-      const hasDome = new THREE.Mesh(shelterGeo, steelMat);
-      hasDome.position.set(138, 0, sz);
-      airfield.add(hasDome);
-    }
-    airfield.add(towerStem, towerCab);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 11, 8), steelMat);
+    pole.position.set(-54, 5.5, 180);
+    const sockMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.68, side: THREE.DoubleSide });
+    const sock = new THREE.Mesh(new THREE.ConeGeometry(1.1, 4.8, 10, 1, true), sockMat);
+    sock.rotation.z = Math.PI / 2;
+    sock.position.set(-51.6, 10.2, 180);
+    this.windsockCone = sock;
+    airfield.add(pole, sock);
+
     this.propsGroup.add(airfield);
+
+    const airfieldInfraJobs: Promise<unknown>[] = [
+      this.spawnNormalizedLandmarkGLB(airfield, './assets/models/airports/control_tower.glb', 46, [132, 0, -95], -Math.PI / 2, gen),
+      this.spawnNormalizedLandmarkGLB(airfield, './assets/models/airports/airport_terminal.glb', 108, [145, 0, 180], -Math.PI / 2, gen),
+      this.spawnNormalizedLandmarkGLB(airfield, './assets/models/hangars/military_hangar.glb', 56, [128, 0, 22], -Math.PI / 2, gen),
+      this.spawnNormalizedLandmarkGLB(airfield, './assets/models/buildings/radar_dish.glb', 18, [148, 0, -170], 0, gen).then(
+        (dish) => {
+          if (dish) this.animatedRadarDishes.push(dish);
+        }
+      ),
+    ];
+    if (graphics.preset !== 'LOW') {
+      airfieldInfraJobs.push(
+        this.spawnNormalizedLandmarkGLB(airfield, './assets/models/hangars/military_hangar.glb', 56, [128, 0, -210], -Math.PI / 2, gen),
+        this.spawnNormalizedLandmarkGLB(airfield, './assets/models/vehicles/service_vehicles_pack.glb', 22, [82, 0, 88], 0.4, gen)
+      );
+      for (const lz of [-650, 0, 650]) {
+        airfieldInfraJobs.push(
+          this.spawnNormalizedLandmarkGLB(airfield, './assets/models/airports/runway_light.glb', 2.4, [-29, 0, lz], 0, gen),
+          this.spawnNormalizedLandmarkGLB(airfield, './assets/models/airports/runway_light.glb', 2.4, [29, 0, lz], Math.PI, gen)
+        );
+      }
+    }
+    await Promise.allSettled(airfieldInfraJobs);
+    if (gen !== this.propsBuildGeneration) return;
 
     // 2. Wait once for real-world DEM heightmap so forests & boulders build cleanly without double-spawning
     await this.terrain.whenDemReady(1600);
@@ -560,129 +641,109 @@ export class EnvironmentManager {
     await this.populateRealVegetationAndRocks(envSpec, graphics, gen);
     if (gen !== this.propsBuildGeneration) return;
 
-    // 3. Multi-Tier Stepped Skyscrapers (Midnight City)
+    // 3. Real Skyline & Landmarks (Midnight City + Theater Icons)
     if (envSpec.hasCityGrid) {
-      const bCount = graphics.preset === 'LOW' ? 320 : 620;
-      const tier1 = new THREE.BoxGeometry(1, 0.65, 1);
-      tier1.translate(0, 0.325, 0);
-      const tier2 = new THREE.BoxGeometry(0.68, 0.25, 0.68);
-      tier2.translate(0, 0.775, 0);
-      const spire = new THREE.BoxGeometry(0.14, 0.14, 0.14);
-      spire.translate(0, 0.95, 0);
-      const bGeo = mergeGeometries([tier1, tier2, spire]);
-      tier1.dispose();
-      tier2.dispose();
-      spire.dispose();
-
-      let facadeAlb: THREE.Texture | undefined;
-      let facadeEmissive: THREE.Texture | undefined;
-      try {
-        [facadeAlb, facadeEmissive] = await Promise.all([
-          this.assets.loadTexture(`./assets/textures/pbr/building_facade/${tier}/albedo.jpg`, {
-            repeat: true,
-            srgb: true,
-          }),
-          this.assets.loadTexture(`./assets/textures/pbr/building_facade/${tier}/emissive.png`, {
-            repeat: true,
-            srgb: true,
-          }),
-        ]);
-      } catch {
-        // fallback
+      const cityJobs: Promise<unknown>[] = [
+        this.spawnNormalizedLandmarkGLB(
+          this.propsGroup,
+          './assets/models/buildings/bridge.glb',
+          380,
+          [1200, envSpec.waterLevel + 2, -2100],
+          0.35,
+          gen
+        ),
+      ];
+      const clusterCount = graphics.preset === 'LOW' ? 10 : graphics.preset === 'MEDIUM' ? 16 : 24;
+      for (let i = 0; i < clusterCount; i++) {
+        const angle = i * 0.55;
+        const rad = 760 + (i % 5) * 520;
+        const wx = Math.cos(angle) * rad;
+        const wz = -1400 + Math.sin(angle) * rad;
+        if (Math.abs(wx) < 340 && Math.abs(wz) < 1300) continue;
+        const ty = sampleTerrainHeight(wx, wz, envSpec.id, envSpec.terrainAmplitude, envSpec.terrainFrequency);
+        if (ty < envSpec.waterLevel + 2) continue;
+        const isTowerCluster = i % 2 === 0;
+        cityJobs.push(
+          this.spawnNormalizedLandmarkGLB(
+            this.propsGroup,
+            isTowerCluster ? './assets/models/buildings/skyscraper_pack.glb' : './assets/models/buildings/residential_block.glb',
+            isTowerCluster ? 580 : 260,
+            [wx, ty - 2, wz],
+            (i * 0.7) % (Math.PI * 2),
+            gen
+          )
+        );
       }
+      if (graphics.preset !== 'LOW') {
+        cityJobs.push(
+          this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/vehicles/street_lights.glb', 16, [240, envSpec.airfieldPosition[1], -1150], 0, gen)
+        );
+      }
+      await Promise.allSettled(cityJobs);
       if (gen !== this.propsBuildGeneration) return;
-      const bMat = new THREE.MeshStandardMaterial({
-        map: facadeAlb ?? null,
-        emissiveMap: facadeEmissive ?? null,
-        emissive: new THREE.Color('#ffe0ad'),
-        emissiveIntensity: 1.5,
-        roughness: 0.32,
-        metalness: 0.75,
-      });
-      const buildings = new THREE.InstancedMesh(bGeo, bMat, bCount);
-      let placed = 0;
-      for (let gx = -13; gx <= 13 && placed < bCount; gx++) {
-        for (let gz = -19; gz <= 11 && placed < bCount; gz++) {
-          const wx = gx * 250 + ((gx * 37 + gz * 17) % 5) * 14;
-          const wz = gz * 250;
-          if (Math.abs(wx) < 210 && Math.abs(wz) < 1250) continue;
-          const y = sampleTerrainHeight(
-            wx,
-            wz,
-            envSpec.id,
-            envSpec.terrainAmplitude,
-            envSpec.terrainFrequency
-          );
-          if (y < envSpec.waterLevel + 2) continue;
-
-          const distCenter = Math.hypot(wx, wz + 1400);
-          const downtownFactor = Math.max(0.25, 1.0 - distCenter / 4400);
-          const h = 55 + downtownFactor * (145 + (Math.abs(gx * 41 + gz * 29) % 165));
-          const w = 36 + (Math.abs(gx + gz) % 3) * 18;
-          dummy.position.set(wx, y - 2, wz);
-          dummy.rotation.set(0, ((gx + gz) % 2) * 0.12, 0);
-          dummy.scale.set(w, h, w);
-          dummy.updateMatrix();
-          buildings.setMatrixAt(placed++, dummy.matrix);
-        }
-      }
-      buildings.count = placed;
-      buildings.instanceMatrix.needsUpdate = true;
-      this.propsGroup.add(buildings);
     }
 
-    // 4. Offshore Aircraft Carrier Strike Platform (Pacific Horizon)
+    // 4. Offshore Aircraft Carrier Strike Platform (Pacific Horizon) & Specific Theater Landmarks
     if (envSpec.hasCarrier) {
-      const carrier = new THREE.Group();
-      carrier.position.set(1600, envSpec.waterLevel + 9, -1350);
-
-      const hull = new THREE.Mesh(
-        new THREE.BoxGeometry(42, 18, 310),
-        steelMat
+      const carrier = await this.spawnNormalizedLandmarkGLB(
+        this.propsGroup,
+        './assets/models/ships/aircraft_carrier.glb',
+        336,
+        [1600, envSpec.waterLevel - 23.0, -1350],
+        0,
+        gen
       );
-      const bow = new THREE.Mesh(new THREE.ConeGeometry(28, 52, 4), steelMat);
-      bow.rotation.x = -Math.PI / 2;
-      bow.rotation.z = Math.PI / 4;
-      bow.scale.set(1.0, 1.0, 0.45);
-      bow.position.set(0, 2, -165);
-
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(68, 2.5, 336), runwayMat);
-      deck.position.y = 10;
-
-      const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(2.0, 0.2, 290),
-        new THREE.MeshBasicMaterial({ color: '#f8fafc' })
-      );
-      stripe.position.set(-4, 11.4, 8);
-      stripe.rotation.y = -0.14;
-
-      const foulLeft = new THREE.Mesh(
-        new THREE.BoxGeometry(1.1, 0.2, 290),
-        new THREE.MeshBasicMaterial({ color: '#f59e0b' })
-      );
-      foulLeft.position.set(-22, 11.4, 8);
-      foulLeft.rotation.y = -0.14;
-
-      const islandBase = new THREE.Mesh(new THREE.BoxGeometry(12, 22, 42), steelMat);
-      islandBase.position.set(25, 22, 16);
-      const bridgeGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(12.6, 3.2, 22),
-        new THREE.MeshStandardMaterial({
-          color: '#1e293b',
-          emissive: '#fbbf24',
-          emissiveIntensity: 0.35,
-          metalness: 0.85,
-          roughness: 0.12,
-        })
-      );
-      bridgeGlass.position.set(25, 30, 12);
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.8, 18, 8), steelMat);
-      mast.position.set(25, 42, 18);
-
-      carrier.add(hull, bow, deck, stripe, foulLeft, islandBase, bridgeGlass, mast);
-      this.carrierGroup = carrier;
-      this.propsGroup.add(carrier);
+      if (carrier) {
+        this.carrierGroup = carrier;
+      }
     }
+
+    const theaterLandmarkJobs: Promise<unknown>[] = [];
+    if (envSpec.id === 'himalayan_skies') {
+      const h1 = sampleTerrainHeight(1350, -3400, envSpec.id, envSpec.terrainAmplitude, envSpec.terrainFrequency);
+      theaterLandmarkJobs.push(
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/telecom_tower.glb', 68, [1350, h1 - 1, -3400], 0.3, gen),
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/radar_dish.glb', 22, [1395, h1 - 1, -3370], 0, gen).then(
+          (dish) => {
+            if (dish) this.animatedRadarDishes.push(dish);
+          }
+        )
+      );
+    } else if (envSpec.id === 'desert_storm') {
+      const d1 = sampleTerrainHeight(-1450, -2600, envSpec.id, envSpec.terrainAmplitude, envSpec.terrainFrequency);
+      theaterLandmarkJobs.push(
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/industrial_factory.glb', 145, [-1450, d1 - 2, -2600], 0.4, gen),
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/telecom_tower.glb', 56, [-1200, sampleTerrainHeight(-1200, -1800, envSpec.id, envSpec.terrainAmplitude, envSpec.terrainFrequency), -1800], 0, gen)
+      );
+    } else if (envSpec.id === 'pacific_horizon') {
+      const lhY = Math.max(envSpec.waterLevel + 4, sampleTerrainHeight(720, 1450, envSpec.id, envSpec.terrainAmplitude, envSpec.terrainFrequency));
+      theaterLandmarkJobs.push(
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/oil_rig.glb', 155, [-1750, envSpec.waterLevel - 10, -2950], 0.25, gen),
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/lighthouse.glb', 84, [720, lhY - 2, 1450], 0, gen)
+      );
+    } else if (envSpec.id === 'emerald_valley') {
+      const e1 = sampleTerrainHeight(680, -1650, envSpec.id, envSpec.terrainAmplitude, envSpec.terrainFrequency);
+      const e2 = sampleTerrainHeight(840, -950, envSpec.id, envSpec.terrainAmplitude, envSpec.terrainFrequency);
+      theaterLandmarkJobs.push(
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/residential_block.glb', 76, [680, e1 - 1, -1650], 0.5, gen),
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/radar_dish.glb', 20, [840, e2, -950], 0, gen).then(
+          (dish) => {
+            if (dish) this.animatedRadarDishes.push(dish);
+          }
+        )
+      );
+    } else if (envSpec.id === 'thunder_skies') {
+      const t1 = sampleTerrainHeight(-1250, -2800, envSpec.id, envSpec.terrainAmplitude, envSpec.terrainFrequency);
+      theaterLandmarkJobs.push(
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/telecom_tower.glb', 64, [-1250, t1, -2800], 0, gen),
+        this.spawnNormalizedLandmarkGLB(this.propsGroup, './assets/models/buildings/radar_dish.glb', 26, [-1210, t1, -2760], 0, gen).then(
+          (dish) => {
+            if (dish) this.animatedRadarDishes.push(dish);
+          }
+        )
+      );
+    }
+    await Promise.allSettled(theaterLandmarkJobs);
   }
 
   getCollisionHeightAtScenePosition(sceneX: number, sceneZ: number): number {
@@ -717,6 +778,15 @@ export class EnvironmentManager {
     if (this.runwayMaterial) {
       // Controlled wet asphalt roughness during rain (never turning entire runway into a mirror)
       this.runwayMaterial.roughness = THREE.MathUtils.lerp(0.82, 0.34, weather.rainIntensity);
+    }
+
+    for (const dish of this.animatedRadarDishes) {
+      dish.rotation.y = elapsedTime * 0.65;
+    }
+    if (this.windsockCone) {
+      this.windsockCone.rotation.y = Math.sin(elapsedTime * (1.8 + weather.windSpeed * 0.12)) * 0.28;
+      this.windsockCone.rotation.z =
+        Math.PI / 2 - Math.min(0.45, 0.12 + weather.windSpeed * 0.015) * Math.abs(Math.cos(elapsedTime * 2.4));
     }
 
     const zenithCol = new THREE.Color(this.envSpec.palette.skyZenith);

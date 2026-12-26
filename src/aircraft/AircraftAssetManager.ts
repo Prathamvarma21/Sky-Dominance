@@ -173,13 +173,13 @@ export class AircraftAssetManager {
       modelPivot.updateMatrixWorld(true);
     }
 
-    // 3. Center horizontally and ground landing gear tires cleanly at y = -1.65m (hangar floor / runway contact)
+    // 3. Center horizontally and ground landing gear tires cleanly at y = -1.90m (hangar / runway contact)
     const finalBox = new THREE.Box3().setFromObject(modelPivot);
     const size = finalBox.getSize(new THREE.Vector3());
     const center = finalBox.getCenter(new THREE.Vector3());
     modelPivot.position.x -= center.x;
     modelPivot.position.z -= center.z;
-    modelPivot.position.y -= finalBox.min.y + 1.65;
+    modelPivot.position.y -= finalBox.min.y + 1.9;
     modelPivot.updateMatrixWorld(true);
 
     console.info(
@@ -243,6 +243,22 @@ export class AircraftAssetManager {
           } else {
             // Realistic matte-metallic aerospace reflections
             clonedMat.envMapIntensity = 0.78;
+            const lname = `${obj.name} ${clonedMat.name}`.toLowerCase();
+            const isExcludedPart =
+              lname.includes('glass') ||
+              lname.includes('canopy') ||
+              lname.includes('tire') ||
+              lname.includes('wheel') ||
+              lname.includes('exhaust') ||
+              lname.includes('burner') ||
+              lname.includes('nozzle') ||
+              lname.includes('cockpit');
+            if (!isExcludedPart) {
+              clonedMat.userData.baseColorHex = clonedMat.color.getHex();
+              clonedMat.userData.baseMetalness = clonedMat.metalness;
+              clonedMat.userData.baseRoughness = clonedMat.roughness;
+              primaryMaterials.push(clonedMat);
+            }
           }
           return clonedMat;
         }
@@ -363,13 +379,13 @@ export class AircraftAssetManager {
     });
 
     const afterburnerMeshes: THREE.Mesh[] = [];
-    const plumeGeo = new THREE.ConeGeometry(0.32, 3.4, 14, 1, true);
-    plumeGeo.translate(0, -1.7, 0);
-    plumeGeo.rotateX(-Math.PI / 2);
+    const plumeGeo = new THREE.ConeGeometry(0.28, 3.6, 16, 1, true);
+    plumeGeo.translate(0, 1.8, 0);
+    plumeGeo.rotateX(Math.PI / 2);
 
     for (const [ex, ey, ez] of spec.exhaustOffsets) {
       const plume = new THREE.Mesh(plumeGeo, afterburnerMat);
-      plume.position.set(ex, ey, ez + 0.08);
+      plume.position.set(ex, ey, ez - 0.12);
       plume.frustumCulled = false;
       rigRoot.add(plume);
       afterburnerMeshes.push(plume);
@@ -402,17 +418,32 @@ export class AircraftAssetManager {
       hasExternalEmbeddedMaterials: hasEmbeddedTextures,
     };
 
-    if (!hasEmbeddedTextures) {
-      const chosenLivery = spec.liveries.find((l) => l.id === liveryId) ?? spec.liveries[0];
-      this.applyLivery(rig, chosenLivery);
-    }
+    const chosenLivery = spec.liveries.find((l) => l.id === liveryId) ?? spec.liveries[0];
+    this.applyLivery(rig, chosenLivery);
     return rig;
   }
 
   applyLivery(rig: LoadedAircraftRig, livery: AircraftLivery): void {
-    // Never overwrite original high-quality embedded GLB materials
-    if (rig.hasExternalEmbeddedMaterials) return;
     const isStarter = rig.spec.liveries[0]?.id === livery.id;
+    if (rig.hasExternalEmbeddedMaterials) {
+      for (const mat of rig.primaryMaterials) {
+        const baseHex = typeof mat.userData.baseColorHex === 'number' ? mat.userData.baseColorHex : 0xffffff;
+        const baseMetal = typeof mat.userData.baseMetalness === 'number' ? mat.userData.baseMetalness : mat.metalness;
+        const baseRough = typeof mat.userData.baseRoughness === 'number' ? mat.userData.baseRoughness : mat.roughness;
+        if (isStarter) {
+          mat.color.setHex(baseHex);
+          mat.metalness = baseMetal;
+          mat.roughness = baseRough;
+        } else {
+          mat.color.setHex(baseHex).lerp(new THREE.Color(livery.primaryColor), 0.76);
+          mat.metalness = THREE.MathUtils.clamp((baseMetal + livery.metalness) * 0.5, 0.25, 0.85);
+          mat.roughness = THREE.MathUtils.clamp((baseRough + livery.roughness) * 0.5, 0.25, 0.72);
+        }
+        mat.needsUpdate = true;
+      }
+      return;
+    }
+
     for (const mat of rig.primaryMaterials) {
       if (mat.map && isStarter) {
         mat.color.set('#ffffff');

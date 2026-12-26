@@ -199,6 +199,78 @@ export class AssetManager {
   }
 }
 
+export interface NormalizedWorldGLBMetrics {
+  size: THREE.Vector3;
+  box: THREE.Box3;
+  scaleFactor: number;
+}
+
+export function normalizeWorldGLB(
+  root: THREE.Object3D,
+  targetLongestAxisM: number,
+  options?: {
+    groundAtZero?: boolean;
+    centerXZ?: boolean;
+    rotationX?: number;
+    rotationY?: number;
+    rotationZ?: number;
+    castShadow?: boolean;
+    receiveShadow?: boolean;
+  }
+): NormalizedWorldGLBMetrics {
+  const groundAtZero = options?.groundAtZero ?? true;
+  const centerXZ = options?.centerXZ ?? true;
+  if (options?.rotationX) root.rotation.x += options.rotationX;
+  if (options?.rotationY) root.rotation.y += options.rotationY;
+  if (options?.rotationZ) root.rotation.z += options.rotationZ;
+
+  root.updateMatrixWorld(true);
+  const rawBox = new THREE.Box3().setFromObject(root);
+  const rawSize = rawBox.getSize(new THREE.Vector3());
+  const longest = Math.max(0.001, rawSize.x, rawSize.y, rawSize.z);
+  const scaleFactor = targetLongestAxisM / longest;
+  root.scale.multiplyScalar(scaleFactor);
+
+  root.updateMatrixWorld(true);
+  const scaledBox = new THREE.Box3().setFromObject(root);
+  const center = scaledBox.getCenter(new THREE.Vector3());
+
+  if (centerXZ) {
+    root.position.x -= center.x;
+    root.position.z -= center.z;
+  }
+  if (groundAtZero) {
+    root.position.y -= scaledBox.min.y;
+  } else {
+    root.position.y -= center.y;
+  }
+
+  root.updateMatrixWorld(true);
+  const finalBox = new THREE.Box3().setFromObject(root);
+  const finalSize = finalBox.getSize(new THREE.Vector3());
+
+  const castShadow = options?.castShadow ?? true;
+  const receiveShadow = options?.receiveShadow ?? true;
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = castShadow;
+      obj.receiveShadow = receiveShadow;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        if (m instanceof THREE.MeshStandardMaterial) {
+          if (m.map && m.map.colorSpace !== THREE.SRGBColorSpace) {
+            m.map.colorSpace = THREE.SRGBColorSpace;
+          }
+          m.envMapIntensity = Math.min(1.1, m.envMapIntensity || 0.72);
+        }
+      }
+    }
+  });
+
+  return { size: finalSize, box: finalBox, scaleFactor };
+}
+
 export function disposeObject3D(root: THREE.Object3D): void {
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {

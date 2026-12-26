@@ -11,24 +11,49 @@ const SETTINGS_KEY = 'user_settings_v1';
 
 export function createInitialPlayerSave(): PlayerSaveData {
   return {
-    version: 1,
+    version: 2,
     callsign: 'VIPER-01',
     xp: 0,
+    credits: 250,
     level: 1,
-    selectedAircraftId: 'f22',
+    rank: 'Cadet',
+    selectedAircraftId: 'tejas',
     selectedLiveries: {
-      f22: 'f22_ghost',
-      rafale: 'rafale_slate',
-      su57: 'su57_pixel',
-      f35: 'f35_ram',
       tejas: 'tejas_iaf',
+      rafale: 'rafale_slate',
       su30mki: 'su30_ash',
+      f35: 'f35_ram',
+      su57: 'su57_pixel',
+      f22: 'f22_ghost',
     },
-    unlockedAircraft: ['f22', 'rafale', 'su57', 'f35', 'tejas', 'su30mki'],
-    unlockedLiveries: ['f22_ghost', 'rafale_slate', 'su57_pixel', 'f35_ram', 'tejas_iaf', 'su30_ash'],
-    unlockedMissions: ['m01_first_ascent'],
+    unlockedAircraft: ['tejas'],
+    unlockedLiveries: [
+      'tejas_iaf',
+      'rafale_slate',
+      'su30_ash',
+      'f35_ram',
+      'su57_pixel',
+      'f22_ghost',
+    ],
+    unlockedBadges: ['badge_horizont'],
+    equippedBadgeId: 'badge_horizont',
+    unlockedPhotoFilters: ['filter_natural'],
+    unlockedTrails: ['trail_vapor'],
+    equippedTrailId: 'trail_vapor',
+    unlockedChallenges: [
+      'chl_01_canyon_race',
+      'chl_02_mountain_race',
+      'chl_03_ocean_trial',
+      'chl_04_night_landing',
+    ],
+    unlockedMissions: ['m01'],
+    completedFirstClearBonuses: [],
     missionRecords: {},
+    challengeRecords: {},
+    dailyChallengeCompletedDates: [],
+    discoveredLocations: [],
     unlockedAchievements: [],
+    developerAllUnlocked: false,
     stats: {
       totalFlightTimeSec: 0,
       totalDistanceKm: 0,
@@ -37,6 +62,8 @@ export function createInitialPlayerSave(): PlayerSaveData {
       safeLandings: 0,
       maxSpeedKts: 0,
       maxAltitudeM: 0,
+      bossesDefeated: 0,
+      collectiblesFound: 0,
     },
     highScoresByMode: {},
     updatedAtIso: new Date().toISOString(),
@@ -80,14 +107,14 @@ export class SaveSystem {
         if (idbVal) return idbVal;
       }
     } catch {
-      // Fallback to Capacitor Preferences / localStorage
+      // Fallback
     }
 
     try {
       const pref = await Preferences.get({ key });
       if (pref.value) return JSON.parse(pref.value) as T;
     } catch {
-      // Fallback to standard localStorage
+      // Fallback
     }
 
     try {
@@ -112,13 +139,13 @@ export class SaveSystem {
         });
       }
     } catch {
-      // Ignore and write mirrors
+      // Ignore
     }
 
     try {
       await Preferences.set({ key, value: serialized });
     } catch {
-      // Ignore on desktop browser
+      // Ignore on web
     }
 
     try {
@@ -129,15 +156,9 @@ export class SaveSystem {
   }
 
   async loadPlayerSave(): Promise<PlayerSaveData> {
-    const stored = await this.readRecord<PlayerSaveData>(SAVE_KEY);
-    const initial = createInitialPlayerSave();
-    if (!stored) return initial;
-    return {
-      ...initial,
-      ...stored,
-      selectedLiveries: { ...initial.selectedLiveries, ...(stored.selectedLiveries ?? {}) },
-      stats: { ...initial.stats, ...(stored.stats ?? {}) },
-    };
+    const stored = await this.readRecord<Partial<PlayerSaveData>>(SAVE_KEY);
+    if (!stored) return createInitialPlayerSave();
+    return migrateSaveRecord(stored);
   }
 
   async savePlayerSave(save: PlayerSaveData): Promise<void> {
@@ -172,3 +193,64 @@ export class SaveSystem {
     await this.writeRecord(SETTINGS_KEY, settings);
   }
 }
+
+export function migrateSaveRecord(stored: Partial<PlayerSaveData>): PlayerSaveData {
+  const initial = createInitialPlayerSave();
+  const merged: PlayerSaveData = {
+    ...initial,
+    ...stored,
+    version: 2,
+    credits: typeof stored.credits === 'number' ? stored.credits : initial.credits + Math.round((stored.xp ?? 0) * 0.2),
+    selectedLiveries: { ...initial.selectedLiveries, ...(stored.selectedLiveries ?? {}) },
+    unlockedAircraft: Array.from(
+      new Set([
+        'tejas',
+        ...(stored.unlockedAircraft ?? []),
+        ...(stored.version === undefined && stored.selectedAircraftId ? [stored.selectedAircraftId] : []),
+      ])
+    ),
+    unlockedLiveries: Array.from(new Set([...initial.unlockedLiveries, ...(stored.unlockedLiveries ?? [])])),
+    unlockedBadges: Array.from(new Set([...initial.unlockedBadges, ...(stored.unlockedBadges ?? [])])),
+    unlockedPhotoFilters: Array.from(new Set([...initial.unlockedPhotoFilters, ...(stored.unlockedPhotoFilters ?? [])])),
+    unlockedTrails: Array.from(new Set([...initial.unlockedTrails, ...(stored.unlockedTrails ?? [])])),
+    unlockedChallenges: Array.from(new Set([...initial.unlockedChallenges, ...(stored.unlockedChallenges ?? [])])),
+    unlockedMissions: Array.from(new Set(['m01', ...(stored.unlockedMissions ?? [])])),
+    completedFirstClearBonuses: [...(stored.completedFirstClearBonuses ?? [])],
+    missionRecords: { ...(stored.missionRecords ?? {}) },
+    challengeRecords: { ...(stored.challengeRecords ?? {}) },
+    dailyChallengeCompletedDates: [...(stored.dailyChallengeCompletedDates ?? [])],
+    discoveredLocations: [...(stored.discoveredLocations ?? [])],
+    unlockedAchievements: [...(stored.unlockedAchievements ?? [])],
+    stats: { ...initial.stats, ...(stored.stats ?? {}) },
+    highScoresByMode: { ...(stored.highScoresByMode ?? {}) },
+  };
+
+  const legacyMap: Record<string, string> = {
+    m01_first_ascent: 'm01',
+    m01_first_wings: 'm01',
+    m02_glacier_slalom: 'm02',
+    m02_cleared_takeoff: 'm02',
+    m03_high_altitude_recon: 'm03',
+    m03_valley_run: 'm03',
+    m04_canyon_runner: 'm04',
+    m04_cloud_nine: 'm04',
+    m05_drone_intercept: 'm05',
+    m05_first_rival: 'm05',
+  };
+  for (const [oldId, newId] of Object.entries(legacyMap)) {
+    if (merged.missionRecords[oldId] && !merged.missionRecords[newId]) {
+      merged.missionRecords[newId] = { ...merged.missionRecords[oldId], missionId: newId };
+    }
+    if (merged.unlockedMissions.includes(oldId) && !merged.unlockedMissions.includes(newId)) {
+      merged.unlockedMissions.push(newId);
+    }
+  }
+
+  if (!merged.unlockedAircraft.includes(merged.selectedAircraftId)) {
+    merged.selectedAircraftId = 'tejas';
+  }
+
+  return merged;
+}
+
+export { SaveSystem as SaveManager };

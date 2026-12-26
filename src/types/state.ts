@@ -5,6 +5,7 @@ export type ScreenRoute =
   | 'campaign'
   | 'modes'
   | 'challenges'
+  | 'world_map'
   | 'settings'
   | 'briefing'
   | 'gameplay'

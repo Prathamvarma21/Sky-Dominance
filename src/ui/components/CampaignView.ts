@@ -1,16 +1,21 @@
 import { CAMPAIGN_MISSIONS } from '../../config/campaignMissions.ts';
+import type { CampaignManager } from '../../gameplay/CampaignManager.ts';
 import type { ProgressionSystem } from '../../persistence/ProgressionSystem.ts';
 import type { MissionDefinition } from '../../types/mission.ts';
 
 export class CampaignView {
   public readonly el: HTMLDivElement;
+  private chapterTabsEl: HTMLDivElement;
   private gridEl: HTMLDivElement;
   private briefingBar: HTMLDivElement;
+  private selectedChapter: 1 | 2 | 3 | 4 | 5 | 6 = 1;
   private selectedMission: MissionDefinition = CAMPAIGN_MISSIONS[0];
 
   constructor(
     private progression: ProgressionSystem,
+    private campaignManager: CampaignManager,
     private handlers: {
+      onOpenBriefing: (mission: MissionDefinition) => void;
       onLaunchMission: (mission: MissionDefinition) => void;
       onBack: () => void;
       onClickSfx: () => void;
@@ -23,8 +28,8 @@ export class CampaignView {
     header.className = 'view-header-bar';
     header.innerHTML = `
       <div>
-        <div class="view-title">20-MISSION CAMPAIGN</div>
-        <div class="view-subtitle">SEQUENTIAL TACTICAL DEPLOYMENT ACROSS SIX THEATERS</div>
+        <div class="view-title">OPERATION BROKEN HORIZON</div>
+        <div class="view-subtitle">SIX CHAPTERS • 30-MISSION STORY CAMPAIGN</div>
       </div>
     `;
     const backBtn = document.createElement('button');
@@ -37,13 +42,16 @@ export class CampaignView {
     });
     header.appendChild(backBtn);
 
+    this.chapterTabsEl = document.createElement('div');
+    this.chapterTabsEl.className = 'chapter-tabs-bar';
+
     this.gridEl = document.createElement('div');
     this.gridEl.className = 'mission-grid';
 
     this.briefingBar = document.createElement('div');
     this.briefingBar.className = 'campaign-briefing-bar';
 
-    this.el.append(header, this.gridEl, this.briefingBar);
+    this.el.append(header, this.chapterTabsEl, this.gridEl, this.briefingBar);
   }
 
   setVisible(visible: boolean): void {
@@ -53,10 +61,33 @@ export class CampaignView {
 
   private render(): void {
     const save = this.progression.data;
+    const chapters = this.campaignManager.getChapterSummaries(this.progression);
+
+    this.chapterTabsEl.innerHTML = '';
+    for (const ch of chapters) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chapter-tab-btn ${ch.chapter === this.selectedChapter ? 'active' : ''}`;
+      btn.innerHTML = `
+        <span>CH 0${ch.chapter}</span>
+        <small>${ch.completedCount}/${ch.missions.length} • ★${ch.starsEarned}</small>
+      `;
+      btn.addEventListener('click', () => {
+        this.handlers.onClickSfx();
+        this.selectedChapter = ch.chapter;
+        if (ch.missions[0]) {
+          this.selectedMission = ch.missions[0];
+        }
+        this.render();
+      });
+      this.chapterTabsEl.appendChild(btn);
+    }
+
+    const activeList = chapters.find((c) => c.chapter === this.selectedChapter)?.missions ?? CAMPAIGN_MISSIONS.slice(0, 5);
     this.gridEl.innerHTML = '';
 
-    for (const m of CAMPAIGN_MISSIONS) {
-      const unlocked = save.unlockedMissions.includes(m.id);
+    for (const m of activeList) {
+      const unlocked = this.campaignManager.isMissionUnlocked(m.id, this.progression);
       const record = save.missionRecords[m.id];
       const stars = record?.stars ?? 0;
       const starStr = '★'.repeat(stars) + '☆'.repeat(3 - stars);
@@ -69,9 +100,10 @@ export class CampaignView {
         tile.style.borderColor = 'var(--accent-blue)';
       }
 
+      const bossPill = m.bossId ? '<span class="mission-boss-pill">BOSS</span>' : '';
       tile.innerHTML = `
         <div class="mission-tile-scrim">
-          <div class="mission-num">MISSION ${String(m.missionNumber).padStart(2, '0')} // ${m.difficulty}</div>
+          <div class="mission-num">M${String(m.missionNumber).padStart(2, '0')} // ${m.difficulty} ${bossPill}</div>
           <div class="mission-title">${m.title}</div>
           <div class="mission-meta">
             <span>${unlocked ? (record?.completed ? `BEST ${record.bestScore}` : 'READY') : 'LOCKED'}</span>
@@ -81,7 +113,6 @@ export class CampaignView {
       `;
 
       tile.addEventListener('click', () => {
-        if (!unlocked) return;
         this.handlers.onClickSfx();
         this.selectedMission = m;
         this.render();
@@ -90,25 +121,47 @@ export class CampaignView {
     }
 
     const sm = this.selectedMission;
-    const isUnlocked = save.unlockedMissions.includes(sm.id);
+    const isUnlocked = this.campaignManager.isMissionUnlocked(sm.id, this.progression);
+    const unlockNote = sm.rewards.unlockAircraftId
+      ? ` • UNLOCKS: ${sm.rewards.unlockAircraftId.toUpperCase()}`
+      : '';
     this.briefingBar.innerHTML = `
       <div style="flex:1;min-width:260px">
-        <div class="view-subtitle">MISSION ${String(sm.missionNumber).padStart(2, '0')} — ${sm.codename}</div>
+        <div class="view-subtitle">MISSION ${String(sm.missionNumber).padStart(2, '0')} — ${sm.codename} (${sm.timeOfDayLabel})</div>
         <div style="font-size:0.86rem;color:var(--text-white);margin-top:2px">${sm.briefing}</div>
         <div style="font-family:var(--font-tech);font-size:0.72rem;color:var(--text-metal);margin-top:4px">
-          OBJECTIVE: ${sm.objectiveSummary} • REWARD: +${sm.rewards.xp} XP
+          OBJECTIVE: ${sm.objectiveSummary} • REWARDS: ${sm.rewards.creditsThreeStar} CR / +${sm.rewards.xp} XP${unlockNote}
         </div>
       </div>
     `;
-    const launchBtn = document.createElement('button');
-    launchBtn.type = 'button';
-    launchBtn.className = 'mil-btn mil-btn-primary';
-    launchBtn.textContent = isUnlocked ? 'DEPLOY SORTIE' : 'LOCKED';
-    launchBtn.disabled = !isUnlocked;
-    launchBtn.addEventListener('click', () => {
+
+    const actionWrap = document.createElement('div');
+    actionWrap.style.display = 'flex';
+    actionWrap.style.gap = '10px';
+
+    const briefBtn = document.createElement('button');
+    briefBtn.type = 'button';
+    briefBtn.className = 'mil-btn';
+    briefBtn.textContent = 'BRIEFING';
+    briefBtn.disabled = !isUnlocked;
+    briefBtn.addEventListener('click', () => {
+      if (!isUnlocked) return;
+      this.handlers.onClickSfx();
+      this.handlers.onOpenBriefing(sm);
+    });
+
+    const deployBtn = document.createElement('button');
+    deployBtn.type = 'button';
+    deployBtn.className = 'mil-btn primary';
+    deployBtn.textContent = isUnlocked ? 'DEPLOY' : 'LOCKED';
+    deployBtn.disabled = !isUnlocked;
+    deployBtn.addEventListener('click', () => {
+      if (!isUnlocked) return;
       this.handlers.onClickSfx();
       this.handlers.onLaunchMission(sm);
     });
-    this.briefingBar.appendChild(launchBtn);
+
+    actionWrap.append(briefBtn, deployBtn);
+    this.briefingBar.appendChild(actionWrap);
   }
 }

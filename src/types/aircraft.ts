@@ -16,14 +16,18 @@ export interface AircraftLivery {
   metalness: number;
   roughness: number;
   unlockCostXp: number;
+  unlockCostCredits: number;
 }
 
 export interface AircraftRatings {
-  speed: number;       // 0..100
-  agility: number;     // 0..100
-  acceleration: number;// 0..100
-  durability: number;  // 0..100
-  stealthIndex: number;// 0..100
+  speed: number;          // 0..100
+  handling: number;       // 0..100
+  agility: number;        // 0..100
+  acceleration: number;   // 0..100
+  stability: number;      // 0..100
+  energyCapacity: number; // 0..100
+  durability: number;     // 0..100
+  stealthIndex: number;   // 0..100
 }
 
 export interface FlightEnvelope {
@@ -33,12 +37,14 @@ export interface FlightEnvelope {
   boostSpeedKts: number;
   thrustAccel: number;
   boostAccel: number;
-  pitchRate: number;    // rad/s
-  rollRate: number;     // rad/s
-  yawRate: number;      // rad/s
+  pitchRate: number;      // rad/s
+  rollRate: number;       // rad/s
+  yawRate: number;        // rad/s
   liftCoeff: number;
   dragCoeff: number;
   massKg: number;
+  energyDrainRate?: number;
+  energyRechargeRate?: number;
 }
 
 export interface AircraftSpec {
@@ -51,6 +57,8 @@ export interface AircraftSpec {
   glbPath: string;
   referenceImage: string;
   unlockXp: number;
+  unlockCostCredits: number;
+  unlockMissionNumber: number;
   starterUnlocked: boolean;
   ratings: AircraftRatings;
   envelope: FlightEnvelope;

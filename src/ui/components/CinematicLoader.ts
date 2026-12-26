@@ -4,6 +4,7 @@ import { tryEnterMobileLandscape } from '../../core/mobileViewport.ts';
 export class CinematicLoader {
   public readonly el: HTMLDivElement;
   private video: HTMLVideoElement;
+  private tapHintEl: HTMLDivElement;
   private loadComplete = false;
   private clickedStart = false;
   private completed = false;
@@ -33,7 +34,11 @@ export class CinematicLoader {
     wm.alt = 'SKY DOMINANCE — RULE THE SKIES';
     brand.appendChild(wm);
 
-    this.el.append(this.video, scrim, brand);
+    this.tapHintEl = document.createElement('div');
+    this.tapHintEl.className = 'loader-tap-hint';
+    this.tapHintEl.textContent = 'TAP OR PRESS SPACE TO ENTER';
+
+    this.el.append(this.video, scrim, brand, this.tapHintEl);
 
     this.el.addEventListener('click', this.handleStartGesture);
     window.addEventListener('keydown', this.handleKeyStart);
@@ -63,6 +68,7 @@ export class CinematicLoader {
     if (clamped >= 100 && !this.loadComplete) {
       this.loadComplete = true;
       this.el.style.cursor = 'pointer';
+      this.tapHintEl.classList.add('ready');
       if (this.clickedStart) {
         this.finishTransition();
       }

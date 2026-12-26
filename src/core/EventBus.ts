@@ -1,5 +1,5 @@
 import type { CameraMode, UserSettings } from '../types/settings.ts';
-import type { MissionRuntimeStatus } from '../types/mission.ts';
+import type { BossStatus, GameModeId, MissionRuntimeStatus } from '../types/mission.ts';
 import type { ScreenRoute, TelemetrySnapshot } from '../types/state.ts';
 
 export interface GameEvents {
@@ -21,10 +21,28 @@ export interface GameEvents {
       | 'checkpoint'
       | 'thunder'
       | 'mission_win'
-      | 'mission_fail';
+      | 'mission_fail'
+      | 'boss_warn'
+      | 'beacon_ping'
+      | 'radio_beep'
+      | 'collect'
+      | 'flare';
   };
   'aircraft:selected': { aircraftId: string; liveryId: string };
   'hud:notification': { text: string; tone?: 'info' | 'warn' | 'success' };
+  'dialogue:subtitle': { speaker: string; text: string; durationMs?: number } | null;
+  'objective:completed': { label: string; rewardScore?: number };
+  'boss:update': BossStatus | null;
+  'reward:toast': { credits: number; xp: number; label: string };
+  'world:discovered': { locationId: string; title: string; rewardCredits: number };
+  'state:changed': { mode: GameModeId; developerAllUnlocked: boolean };
+  'combat:hud': {
+    lockBox: { xPct: number; yPct: number; distanceM: number; locked: boolean; label: string } | null;
+    incomingThreat: boolean;
+    flareReady: boolean;
+    flareCooldownSec: number;
+    seekerReady: boolean;
+  };
   'asset:error': { title: string; message: string; path: string };
 }
 

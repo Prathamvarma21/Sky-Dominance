@@ -19,6 +19,7 @@ export class MobileControls {
     callbacks: {
       onCameraSwitch: () => void;
       onLandingGear: () => void;
+      onFlare?: () => void;
       onPause?: () => void;
     }
   ) {
@@ -56,8 +57,10 @@ export class MobileControls {
     });
     const gearBtn = this.makeTapButton('GEAR', callbacks.onLandingGear);
     const camBtn = this.makeTapButton('CAM', callbacks.onCameraSwitch);
+    const flareBtn = this.makeTapButton('FLARE', () => callbacks.onFlare?.());
+    flareBtn.style.gridColumn = 'span 2';
 
-    btnGrid.append(boostBtn, fireBtn, gearBtn, camBtn);
+    btnGrid.append(boostBtn, fireBtn, gearBtn, camBtn, flareBtn);
     rightCol.append(btnGrid, this.throttleTrack);
     this.container.append(this.stickBase, rightCol);
 
@@ -217,3 +220,5 @@ export class MobileControls {
     this.container.querySelectorAll('.touch-btn.active').forEach((el) => el.classList.remove('active'));
   }
 }
+
+export { MobileControls as MobileControlManager };

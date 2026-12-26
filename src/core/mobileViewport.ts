@@ -93,3 +93,35 @@ export async function tryEnterMobileLandscape(): Promise<boolean> {
 
   return isLandscapeViewport();
 }
+
+export function isFullscreenActive(): boolean {
+  if (typeof document === 'undefined') return false;
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+}
+
+export async function toggleDesktopFullscreen(): Promise<boolean> {
+  if (typeof document === 'undefined') return false;
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void>;
+  };
+  const docEl = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void>;
+  };
+  try {
+    if (isFullscreenActive()) {
+      if (typeof document.exitFullscreen === 'function') await document.exitFullscreen();
+      else if (typeof doc.webkitExitFullscreen === 'function') await doc.webkitExitFullscreen();
+      return false;
+    } else {
+      if (typeof docEl.requestFullscreen === 'function') await docEl.requestFullscreen();
+      else if (typeof docEl.webkitRequestFullscreen === 'function') await docEl.webkitRequestFullscreen();
+      return true;
+    }
+  } catch {
+    return isFullscreenActive();
+  } finally {
+    syncViewportCssVars();
+  }
+}
