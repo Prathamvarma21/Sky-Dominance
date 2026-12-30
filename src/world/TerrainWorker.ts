@@ -82,9 +82,9 @@ self.onmessage = (e: MessageEvent<TerrainChunkRequest | TerrainDemMessage>) => {
       const nz = hD - hU;
       const invLen = 1.0 / Math.sqrt(nx * nx + ny * ny + nz * nz);
 
-      // Analytical 4-tap terrain self-shadow marching along sun vector + macro valley AO
+      // Analytical 3-tap terrain self-shadow marching along sun vector + diagonal valley AO
       let maxBlockingSlope = -1.0;
-      for (const dist of [120, 320, 680, 1250]) {
+      for (const dist of [140, 420, 960]) {
         const sampleH = sampleTerrainFull(
           absX + rayX * dist,
           absZ + rayZ * dist,
@@ -98,14 +98,12 @@ self.onmessage = (e: MessageEvent<TerrainChunkRequest | TerrainDemMessage>) => {
       const shadowDiff = maxBlockingSlope - sunTanSlope;
       const sunShadow = Math.max(0.14, Math.min(1.0, 1.0 - shadowDiff * 3.8));
 
-      // Multi-neighbor valley cavity occlusion
+      // Fast valley cavity occlusion using neighbor average + 2 diagonal macro taps
       const avgSurround = 0.25 * (hL + hR + hD + hU);
       const macroSurround =
-        0.25 *
-        (sampleTerrainFull(absX - 180, absZ, envId, amplitude, frequency).height +
-          sampleTerrainFull(absX + 180, absZ, envId, amplitude, frequency).height +
-          sampleTerrainFull(absX, absZ - 180, envId, amplitude, frequency).height +
-          sampleTerrainFull(absX, absZ + 180, envId, amplitude, frequency).height);
+        0.5 *
+        (sampleTerrainFull(absX - 180, absZ - 180, envId, amplitude, frequency).height +
+          sampleTerrainFull(absX + 180, absZ + 180, envId, amplitude, frequency).height);
       const valleyDepth = Math.max(0, (macroSurround - h) * 0.004 + (avgSurround - h) * 0.012);
       const ridgeAO = Math.max(0.32, Math.min(1.0, 1.0 - valleyDepth));
 

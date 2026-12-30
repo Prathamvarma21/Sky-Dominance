@@ -35,11 +35,19 @@ export class GraphicsQualityManager {
     const strongDesktopGpu = /nvidia|geforce rtx|geforce gtx 1[60]|radeon rx|apple m[1-9]/.test(
       rendererString
     );
+    const proAppleGpu = /apple m[1-9] (pro|max|ultra)/.test(rendererString);
+    const integratedGpu = /intel|iris|uhd|vega/.test(rendererString);
     const softwareGpu = /swiftshader|llvmpipe|mesa offscreen/.test(rendererString);
 
     if (softwareGpu) return 'LOW';
+    if (proAppleGpu || (strongDesktopGpu && !integratedGpu && dpr < 1.5 && cores >= 8 && memGb >= 8)) {
+      return 'ULTRA';
+    }
     if (strongDesktopGpu && cores >= 8 && memGb >= 8) {
-      return dpr >= 1.5 ? 'HIGH' : 'ULTRA';
+      return 'HIGH';
+    }
+    if (integratedGpu) {
+      return 'MEDIUM';
     }
     if (cores >= 4 && memGb >= 4) return 'HIGH';
     return 'MEDIUM';
@@ -55,6 +63,7 @@ export class GraphicsQualityManager {
       autoDetectedPreset: autoDetected,
       showPerfOverlay: current?.showPerfOverlay ?? false,
       preferWebGPU: current?.preferWebGPU ?? true,
+      colorGradingPreset: current?.colorGradingPreset ?? 'cinematic',
     };
   }
 }

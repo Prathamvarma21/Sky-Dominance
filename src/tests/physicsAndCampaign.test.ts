@@ -3,9 +3,13 @@ import * as THREE from 'three';
 import { AIRCRAFT_LIST } from '../config/aircraftCatalog.ts';
 import { CAMPAIGN_MISSIONS } from '../config/campaignMissions.ts';
 import { ENVIRONMENT_LIST, WEATHER_LIST } from '../config/environmentsCatalog.ts';
+import { GRAPHICS_PRESETS } from '../config/graphicsPresets.ts';
 import { ArcadeFlightPhysics } from '../aircraft/ArcadeFlightPhysics.ts';
+import { GraphicsQualityManager } from '../core/GraphicsQualityManager.ts';
+import { COLOR_GRADE_PRESETS } from '../core/PostProcessingPasses.ts';
 import { MissionManager } from '../gameplay/MissionManager.ts';
 import { AIOpponentController } from '../gameplay/AIOpponentController.ts';
+import { WeatherSystem } from '../world/WeatherSystem.ts';
 import { sampleTerrainHeight } from '../world/terrainHeight.ts';
 import { setActiveDemGrid } from '../world/demStore.ts';
 
@@ -126,5 +130,36 @@ describe('SKY DOMINANCE Catalogs & Core Systems', () => {
     expect(peakY).toBeGreaterThan(600);
     expect(Number.isFinite(mirrorFarY)).toBe(true);
     setActiveDemGrid(null, 'himalayan_skies');
+  });
+
+  it('configures graphics presets, planar reflections, volumetric fog, and weather color grading cleanly', () => {
+    const qm = new GraphicsQualityManager();
+    for (const preset of ['LOW', 'MEDIUM', 'HIGH', 'ULTRA'] as const) {
+      const cfg = qm.buildPresetSettings(preset, { autoDetectedPreset: preset });
+      expect(cfg.preset).toBe(preset);
+      expect(typeof cfg.planarReflections).toBe('boolean');
+      expect(typeof cfg.volumetricFog).toBe('boolean');
+      expect(cfg.colorGradingPreset).toBe('cinematic');
+    }
+    expect(GRAPHICS_PRESETS.HIGH.planarReflections).toBe(true);
+    expect(GRAPHICS_PRESETS.HIGH.volumetricFog).toBe(true);
+    expect(GRAPHICS_PRESETS.HIGH.bloomEnabled).toBe(true);
+    expect(GRAPHICS_PRESETS.HIGH.smaaEnabled).toBe(true);
+    expect(GRAPHICS_PRESETS.HIGH.sharpness).toBeGreaterThan(0);
+    expect(Object.keys(COLOR_GRADE_PRESETS)).toEqual(['cinematic', 'tactical', 'vivid', 'natural']);
+
+    const scene = new THREE.Scene();
+    const wx = new WeatherSystem(scene);
+    for (const w of WEATHER_LIST) {
+      wx.setWeatherImmediate(w.id, ENVIRONMENT_LIST[0]);
+      for (const env of ENVIRONMENT_LIST) {
+        const grade = wx.getColorGrade(env.id, 'cinematic');
+        expect(Number.isFinite(grade.temperature)).toBe(true);
+        expect(Number.isFinite(grade.contrast)).toBe(true);
+        expect(grade.contrast).toBeGreaterThan(0.5);
+        expect(grade.saturation).toBeGreaterThan(0.5);
+      }
+    }
+    wx.dispose(scene);
   });
 });

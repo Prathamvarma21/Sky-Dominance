@@ -1,6 +1,13 @@
 import { DEFAULT_KEY_BINDINGS } from '../../config/graphicsPresets.ts';
 import type { GraphicsQualityManager } from '../../core/GraphicsQualityManager.ts';
-import type { CloudQualityLevel, GraphicsQualityPreset, KeyBindings, ShadowQualityLevel, UserSettings } from '../../types/settings.ts';
+import type {
+  CloudQualityLevel,
+  ColorGradingPreset,
+  GraphicsQualityPreset,
+  KeyBindings,
+  ShadowQualityLevel,
+  UserSettings,
+} from '../../types/settings.ts';
 
 export class SettingsModal {
   public readonly el: HTMLDivElement;
@@ -113,6 +120,30 @@ export class SettingsModal {
           </select>
         </div>
         <div class="setting-item">
+          <label><span>COLOR GRADING MOOD</span></label>
+          <select id="set-grade">
+            ${(['cinematic', 'tactical', 'vivid', 'natural'] as ColorGradingPreset[])
+              .map((m) => `<option value="${m}" ${g.colorGradingPreset === m ? 'selected' : ''}>${m.toUpperCase()}</option>`)
+              .join('')}
+          </select>
+        </div>
+        <div class="setting-item">
+          <label><span>PLANAR REFLECTIONS</span><input id="set-planar" type="checkbox" ${g.planarReflections ? 'checked' : ''} /></label>
+        </div>
+        <div class="setting-item">
+          <label><span>VOLUMETRIC FOG & RAYS</span><input id="set-volfog" type="checkbox" ${g.volumetricFog ? 'checked' : ''} /></label>
+        </div>
+        <div class="setting-item">
+          <label><span>EMISSIVE HDR BLOOM</span><input id="set-bloom" type="checkbox" ${g.bloomEnabled ? 'checked' : ''} /></label>
+        </div>
+        <div class="setting-item">
+          <label><span>SMAA ANTI-ALIASING</span><input id="set-smaa" type="checkbox" ${g.smaaEnabled ? 'checked' : ''} /></label>
+        </div>
+        <div class="setting-item">
+          <label><span>SHARPNESS / CLARITY</span><span>${Math.round((g.sharpness / 0.6) * 100)}%</span></label>
+          <input id="set-sharp" type="range" min="0" max="0.6" step="0.04" value="${g.sharpness}" />
+        </div>
+        <div class="setting-item">
           <label><span>DYNAMIC RESOLUTION</span><input id="set-dynres" type="checkbox" ${g.dynamicResolution ? 'checked' : ''} /></label>
         </div>
         <div class="setting-item">
@@ -175,6 +206,30 @@ export class SettingsModal {
     });
     this.bodyEl.querySelector('#set-shadows')!.addEventListener('change', (e) => {
       this.draft.graphics.shadowQuality = (e.target as HTMLSelectElement).value as ShadowQualityLevel;
+    });
+    this.bodyEl.querySelector('#set-grade')!.addEventListener('change', (e) => {
+      this.draft.graphics.colorGradingPreset = (e.target as HTMLSelectElement).value as ColorGradingPreset;
+      this.handlers.onSave(structuredClone(this.draft));
+    });
+    this.bodyEl.querySelector('#set-planar')!.addEventListener('change', (e) => {
+      this.draft.graphics.planarReflections = (e.target as HTMLInputElement).checked;
+      this.handlers.onSave(structuredClone(this.draft));
+    });
+    this.bodyEl.querySelector('#set-volfog')!.addEventListener('change', (e) => {
+      this.draft.graphics.volumetricFog = (e.target as HTMLInputElement).checked;
+      this.handlers.onSave(structuredClone(this.draft));
+    });
+    this.bodyEl.querySelector('#set-bloom')!.addEventListener('change', (e) => {
+      this.draft.graphics.bloomEnabled = (e.target as HTMLInputElement).checked;
+      this.handlers.onSave(structuredClone(this.draft));
+    });
+    this.bodyEl.querySelector('#set-smaa')!.addEventListener('change', (e) => {
+      this.draft.graphics.smaaEnabled = (e.target as HTMLInputElement).checked;
+      this.handlers.onSave(structuredClone(this.draft));
+    });
+    this.bodyEl.querySelector('#set-sharp')!.addEventListener('input', (e) => {
+      this.draft.graphics.sharpness = Number((e.target as HTMLInputElement).value);
+      this.handlers.onSave(structuredClone(this.draft));
     });
     this.bodyEl.querySelector('#set-dynres')!.addEventListener('change', (e) => {
       this.draft.graphics.dynamicResolution = (e.target as HTMLInputElement).checked;

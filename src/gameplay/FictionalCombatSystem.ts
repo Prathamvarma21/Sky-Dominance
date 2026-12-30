@@ -25,8 +25,8 @@ export class FictionalCombatSystem {
     const boltGeo = new THREE.CylinderGeometry(0.16, 0.16, 9.5, 6);
     boltGeo.rotateX(Math.PI / 2);
 
-    const playerMat = new THREE.MeshBasicMaterial({ color: '#43B8FF' });
-    const foeMat = new THREE.MeshBasicMaterial({ color: '#ff7043' });
+    const playerMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.65, 2.35, 4.4) });
+    const foeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.4, 1.35, 0.45) });
 
     for (let i = 0; i < 42; i++) {
       const fromPlayer = i < 30;
@@ -45,7 +45,11 @@ export class FictionalCombatSystem {
     }
 
     const sparkGeo = new THREE.OctahedronGeometry(1.1, 0);
-    const sparkMat = new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.9 });
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(4.2, 2.6, 0.75),
+      transparent: true,
+      opacity: 0.92,
+    });
     for (let i = 0; i < 36; i++) {
       const mesh = new THREE.Mesh(sparkGeo, sparkMat.clone());
       mesh.visible = false;

@@ -20,8 +20,8 @@ export interface OpponentDrone {
   markerRing: THREE.Mesh;
 }
 
-// Lightweight adversary tactical frames (avoids loading 38 MB hero showcase GLBs mid-dogfight)
-const OPPONENT_IDS: AircraftId[] = ['su30mki', 'tejas'];
+// Lightweight adversary tactical frame (2.2 MB GLB avoids 16 MB stalls during dogfights)
+const OPPONENT_IDS: AircraftId[] = ['su30mki'];
 
 export class AIOpponentController {
   public drones: OpponentDrone[] = [];
@@ -45,10 +45,10 @@ export class AIOpponentController {
     this.maxConcurrent = Math.min(concurrentCap, Math.max(1, totalCount));
 
     const initial = Math.min(this.maxConcurrent, this.remainingToSpawn);
-    for (let i = 0; i < initial; i++) {
-      this.remainingToSpawn -= 1;
-      await this.spawnOne(playerPos, graphics, i);
-    }
+    this.remainingToSpawn -= initial;
+    await Promise.all(
+      Array.from({ length: initial }, (_, i) => this.spawnOne(playerPos, graphics, i))
+    );
   }
 
   private async spawnOne(

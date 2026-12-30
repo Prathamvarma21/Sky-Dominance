@@ -135,8 +135,17 @@ export class CloudRenderingSystem {
     const isVol = q === 'volumetric_low' || q === 'volumetric_high';
     this.volumetricBox.visible = isVol;
     this.billboardLayer.visible = !isVol;
-    this.volumetricUniforms.uMaxSteps.value = q === 'volumetric_high' ? 14 : 8;
-    this.billboardLayer.count = q === 'layered' ? 90 : 48;
+    this.volumetricUniforms.uMaxSteps.value = q === 'volumetric_high' ? 10 : 6;
+    this.billboardLayer.count = q === 'layered' ? 84 : 44;
+  }
+
+  setReflectionSteps(reflecting: boolean): void {
+    if (!this.volumetricBox.visible) return;
+    this.volumetricUniforms.uMaxSteps.value = reflecting
+      ? 4
+      : this.quality === 'volumetric_high'
+      ? 10
+      : 6;
   }
 
   update(

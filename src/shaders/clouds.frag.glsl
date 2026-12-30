@@ -56,6 +56,10 @@ float fbm(vec3 p) {
   return val;
 }
 
+float fbm2(vec3 p) {
+  return 0.62 * noise3D(p) + 0.28 * noise3D(p * 2.12 + vec3(13.1, 7.7, 5.3));
+}
+
 float sampleCloudDensity(vec3 absPos) {
   float h = clamp((absPos.y - uCloudBaseY) / max(uCloudTopY - uCloudBaseY, 1.0), 0.0, 1.0);
   // Crisp flat cumulus bottom, billowing rounded domes
@@ -69,6 +73,17 @@ float sampleCloudDensity(vec3 absPos) {
   float threshold = 1.0 - clamp(uCloudCoverage, 0.08, 0.94) * 0.62;
   float d = smoothstep(threshold, threshold + 0.24, baseShape) * heightProfile;
   return d * uCloudDensity * 1.35;
+}
+
+float sampleCloudDensityLight(vec3 absPos) {
+  float h = clamp((absPos.y - uCloudBaseY) / max(uCloudTopY - uCloudBaseY, 1.0), 0.0, 1.0);
+  float heightProfile = smoothstep(0.0, 0.14, h) * (1.0 - smoothstep(0.52, 1.0, h));
+  if (heightProfile <= 0.001) return 0.0;
+
+  vec3 windDrift = vec3(uTime * uWindSpeed * 0.45, 0.0, uTime * uWindSpeed * 0.25);
+  float baseShape = fbm2((absPos + windDrift) * 0.00058);
+  float threshold = 1.0 - clamp(uCloudCoverage, 0.08, 0.94) * 0.62;
+  return smoothstep(threshold, threshold + 0.24, baseShape) * heightProfile * uCloudDensity * 1.35;
 }
 
 float hgPhase(float cosTheta, float g) {
@@ -95,8 +110,8 @@ void main() {
 
   if (tMax <= tMin) discard;
 
-  float marchDist = min(tMax - tMin, 5200.0);
-  int steps = clamp(uMaxSteps, 6, 16);
+  float marchDist = min(tMax - tMin, 4200.0);
+  int steps = uMaxSteps < 4 ? 4 : (uMaxSteps > 14 ? 14 : uMaxSteps);
   float stepLen = marchDist / float(steps);
 
   float jitter = hash31(rayDir * 412.7 + fract(uTime));
@@ -109,15 +124,15 @@ void main() {
   float transmittance = 1.0;
   vec3 accumLight = vec3(0.0);
 
-  for (int i = 0; i < 16; i++) {
-    if (i >= steps || transmittance < 0.025) break;
+  for (int i = 0; i < 14; i++) {
+    if (i >= steps || transmittance < 0.03) break;
     vec3 p = rayOrigin + rayDir * t + uWorldOriginOffset;
     float dens = sampleCloudDensity(p);
 
     if (dens > 0.008) {
       float hNorm = clamp((p.y - uCloudBaseY) / max(uCloudTopY - uCloudBaseY, 1.0), 0.0, 1.0);
-      // Fast directional sun self-shadowing (silver linings & warm cloud tops)
-      float sunDens = sampleCloudDensity(p + L * 220.0);
+      // Fast directional sun self-shadowing (2-octave FBM saves ~33% ALU per lit cloud step)
+      float sunDens = sampleCloudDensityLight(p + L * 220.0);
       float lightTrans = exp(-sunDens * 1.85);
 
       float powder = 1.0 - exp(-dens * 3.6);

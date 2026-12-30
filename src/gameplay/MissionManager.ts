@@ -30,9 +30,9 @@ export class MissionManager {
     // Sleek holographic tactical octagonal HUD flight-gate (no cartoon thick torus pipe)
     const ringGeo = new THREE.RingGeometry(58, 60.5, 8);
     const activeMat = new THREE.MeshBasicMaterial({
-      color: '#43B8FF',
+      color: new THREE.Color(0.45, 1.45, 2.3),
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.65,
       side: THREE.DoubleSide,
       depthWrite: false,
     });

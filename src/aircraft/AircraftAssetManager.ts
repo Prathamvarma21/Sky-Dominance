@@ -53,8 +53,16 @@ export interface LoadedAircraftRig {
   };
   afterburnerMeshes: THREE.Mesh[];
   navPointLights: THREE.PointLight[];
+  navBulbMeshes: { mesh: THREE.Mesh; baseColor: THREE.Color }[];
   primaryMaterials: THREE.MeshStandardMaterial[];
   secondaryMaterials: THREE.MeshStandardMaterial[];
+  airframeMaterials: {
+    mat: THREE.MeshPhysicalMaterial;
+    baseRoughness: number;
+    baseEnv: number;
+    baseClearcoat: number;
+    baseClearcoatRoughness: number;
+  }[];
   hasExternalEmbeddedMaterials: boolean;
 }
 
@@ -111,7 +119,7 @@ export class AircraftAssetManager {
 
     if (!this.loadedHistory.includes(aircraftId)) {
       this.loadedHistory.push(aircraftId);
-      if (this.loadedHistory.length > 2) {
+      if (this.loadedHistory.length > 3) {
         const oldest = this.loadedHistory.shift();
         if (oldest && oldest !== aircraftId) {
           this.assets.releaseGLB(AIRCRAFT_CATALOG[oldest].glbPath);
@@ -207,6 +215,13 @@ export class AircraftAssetManager {
 
     const primaryMaterials: THREE.MeshStandardMaterial[] = [];
     const secondaryMaterials: THREE.MeshStandardMaterial[] = [];
+    const airframeMaterials: {
+      mat: THREE.MeshPhysicalMaterial;
+      baseRoughness: number;
+      baseEnv: number;
+      baseClearcoat: number;
+      baseClearcoatRoughness: number;
+    }[] = [];
 
     if (!hasEmbeddedTextures) {
       await this.ensureAircraftPBR(aircraftId);
@@ -221,28 +236,50 @@ export class AircraftAssetManager {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       const nextMats = mats.map((mat) => {
         if (!(mat instanceof THREE.MeshStandardMaterial)) return mat;
-        const clonedMat = mat.clone();
+        const clonedMat = new THREE.MeshPhysicalMaterial();
+        THREE.MeshStandardMaterial.prototype.copy.call(clonedMat, mat);
+        clonedMat.name = mat.name;
 
         // Preserve original high-quality GLB materials & textures untouched when present
         if (hasEmbeddedTextures) {
           for (const t of [clonedMat.map, clonedMat.normalMap, clonedMat.roughnessMap, clonedMat.metalnessMap, clonedMat.aoMap]) {
-            if (t) t.anisotropy = Math.max(t.anisotropy, 4);
+            if (t) t.anisotropy = Math.max(t.anisotropy, this.assets.maxAnisotropy);
           }
           if (clonedMat.map) clonedMat.map.colorSpace = THREE.SRGBColorSpace;
           if (clonedMat.emissiveMap) clonedMat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
           if (clonedMat.normalMap) clonedMat.normalMap.colorSpace = THREE.NoColorSpace;
           if (clonedMat.roughnessMap) clonedMat.roughnessMap.colorSpace = THREE.NoColorSpace;
           if (clonedMat.metalnessMap) clonedMat.metalnessMap.colorSpace = THREE.NoColorSpace;
-          if (clonedMat.aoMap) clonedMat.aoMap.colorSpace = THREE.NoColorSpace;
+          if (clonedMat.aoMap) {
+            clonedMat.aoMap.colorSpace = THREE.NoColorSpace;
+            clonedMat.aoMap.channel = 0;
+          }
 
           const isBlendedGlass = clonedMat.transparent || clonedMat.opacity < 0.99;
           if (isBlendedGlass) {
             clonedMat.transparent = true;
             clonedMat.depthWrite = false;
-            clonedMat.envMapIntensity = 1.25;
+            clonedMat.envMapIntensity = 1.55;
+            clonedMat.clearcoat = options.isOpponent ? 0.0 : 1.0;
+            clonedMat.clearcoatRoughness = 0.04;
+            clonedMat.ior = 1.52;
+            clonedMat.reflectivity = 0.92;
           } else {
-            // Realistic matte-metallic aerospace reflections
-            clonedMat.envMapIntensity = 0.78;
+            clonedMat.envMapIntensity = 0.92;
+            if (/hud|light|emissive/i.test(clonedMat.name)) {
+              clonedMat.emissiveIntensity = Math.max(clonedMat.emissiveIntensity, 2.4);
+            } else {
+              const isDarkTire = /tire|rubber|wheel/i.test(clonedMat.name);
+              clonedMat.clearcoat = options.isOpponent || isDarkTire ? 0.0 : 0.28;
+              clonedMat.clearcoatRoughness = isDarkTire ? 0.8 : 0.22;
+              airframeMaterials.push({
+                mat: clonedMat,
+                baseRoughness: clonedMat.roughness,
+                baseEnv: clonedMat.envMapIntensity,
+                baseClearcoat: clonedMat.clearcoat,
+                baseClearcoatRoughness: clonedMat.clearcoatRoughness,
+              });
+            }
           }
           return clonedMat;
         }
@@ -259,19 +296,33 @@ export class AircraftAssetManager {
             clonedMat.color.set('#ffffff');
           }
           clonedMat.normalScale = new THREE.Vector2(0.75, 0.75);
-          clonedMat.envMapIntensity = 0.85;
+          clonedMat.envMapIntensity = 0.92;
+          clonedMat.clearcoat = 0.30;
+          clonedMat.clearcoatRoughness = 0.22;
           primaryMaterials.push(clonedMat);
+          airframeMaterials.push({
+            mat: clonedMat,
+            baseRoughness: clonedMat.roughness,
+            baseEnv: clonedMat.envMapIntensity,
+            baseClearcoat: clonedMat.clearcoat,
+            baseClearcoatRoughness: clonedMat.clearcoatRoughness,
+          });
         } else if (clonedMat.name === 'airframe_secondary') {
           if (pbrSet) clonedMat.normalMap = pbrSet.normal;
           clonedMat.normalScale = new THREE.Vector2(0.5, 0.5);
-          clonedMat.envMapIntensity = 0.8;
+          clonedMat.envMapIntensity = 0.85;
+          clonedMat.clearcoat = 0.22;
+          clonedMat.clearcoatRoughness = 0.28;
           secondaryMaterials.push(clonedMat);
         } else if (clonedMat.name === 'canopy_glass') {
           clonedMat.transparent = true;
           clonedMat.depthWrite = false;
-          clonedMat.envMapIntensity = 1.4;
-          clonedMat.roughness = 0.06;
-          clonedMat.metalness = 0.2;
+          clonedMat.envMapIntensity = 1.6;
+          clonedMat.roughness = 0.04;
+          clonedMat.metalness = 0.15;
+          clonedMat.clearcoat = 1.0;
+          clonedMat.clearcoatRoughness = 0.03;
+          clonedMat.ior = 1.52;
         }
         return clonedMat;
       });
@@ -376,15 +427,30 @@ export class AircraftAssetManager {
     }
 
     const navPointLights: THREE.PointLight[] = [];
+    const navBulbMeshes: { mesh: THREE.Mesh; baseColor: THREE.Color }[] = [];
     if (!options.isOpponent && graphics.preset !== 'LOW') {
       const portTip = spec.wingtipOffsets[0];
       const stbdTip = spec.wingtipOffsets[1];
-      const red = new THREE.PointLight('#ff2e2e', 0.85, 6);
-      red.position.set(portTip[0], portTip[1] + 0.1, portTip[2]);
-      const green = new THREE.PointLight('#2dff7a', 0.85, 6);
-      green.position.set(stbdTip[0], stbdTip[1] + 0.1, stbdTip[2]);
-      rigRoot.add(red, green);
+      const bulbGeo = new THREE.SphereGeometry(0.085, 8, 6);
+
+      const redColor = new THREE.Color(3.6, 0.32, 0.24);
+      const redBulb = new THREE.Mesh(bulbGeo, new THREE.MeshBasicMaterial({ color: redColor.clone() }));
+      redBulb.position.set(portTip[0], portTip[1] + 0.05, portTip[2]);
+      const red = new THREE.PointLight('#ff2e2e', 0.95, 7);
+      red.position.copy(redBulb.position);
+
+      const greenColor = new THREE.Color(0.28, 3.6, 0.85);
+      const greenBulb = new THREE.Mesh(bulbGeo, new THREE.MeshBasicMaterial({ color: greenColor.clone() }));
+      greenBulb.position.set(stbdTip[0], stbdTip[1] + 0.05, stbdTip[2]);
+      const green = new THREE.PointLight('#2dff7a', 0.95, 7);
+      green.position.copy(greenBulb.position);
+
+      rigRoot.add(red, green, redBulb, greenBulb);
       navPointLights.push(red, green);
+      navBulbMeshes.push(
+        { mesh: redBulb, baseColor: redColor },
+        { mesh: greenBulb, baseColor: greenColor }
+      );
     }
 
     const rig: LoadedAircraftRig = {
@@ -397,8 +463,10 @@ export class AircraftAssetManager {
       afterburnerUniforms,
       afterburnerMeshes,
       navPointLights,
+      navBulbMeshes,
       primaryMaterials,
       secondaryMaterials,
+      airframeMaterials,
       hasExternalEmbeddedMaterials: hasEmbeddedTextures,
     };
 

@@ -192,7 +192,8 @@ def save_material_tiers(
     emissive: Image.Image | None = None,
     master_size: int = 1024,
 ) -> None:
-    for tier_name, tier_size in [("1k", min(1024, master_size)), ("2k", min(2048, max(master_size, 1024)))]:
+    _ = master_size
+    for tier_name, tier_size in [("1k", 1024), ("2k", 2048)]:
         out_dir = os.path.join(PBR_DIR, name, tier_name)
         os.makedirs(out_dir, exist_ok=True)
         resample = Image.Resampling.LANCZOS
@@ -632,33 +633,73 @@ def build_app_icon_and_wordmark_png() -> None:
     wm.save(os.path.join(ART_DIR, "wordmark.png"), format="PNG", optimize=True)
 
 
+def build_industrial_steel_2k() -> None:
+    """Derives a crisp 2K tier for Poly Haven industrial_steel from its 1K maps with brushed micro-detail."""
+    dir_1k = os.path.join(PBR_DIR, "industrial_steel", "1k")
+    dir_2k = os.path.join(PBR_DIR, "industrial_steel", "2k")
+    if not os.path.exists(dir_1k):
+        return
+    os.makedirs(dir_2k, exist_ok=True)
+    sz = 2048
+    resample = Image.Resampling.LANCZOS
+
+    def _upscale_sharpen(name: str, is_jpg: bool = False, sharpen: bool = False) -> None:
+        src_p = os.path.join(dir_1k, name)
+        dst_p = os.path.join(dir_2k, name)
+        if not os.path.exists(src_p):
+            return
+        with Image.open(src_p) as im:
+            out = im.resize((sz, sz), resample)
+            if sharpen:
+                out = out.filter(ImageFilter.UnsharpMask(radius=1.1, percent=65, threshold=2))
+            if is_jpg:
+                out.save(dst_p, format="JPEG", quality=92, optimize=True)
+            else:
+                out.save(dst_p, format="PNG", optimize=True)
+
+    _upscale_sharpen("albedo.jpg", is_jpg=True, sharpen=True)
+    _upscale_sharpen("normal.png", sharpen=True)
+    _upscale_sharpen("roughness.png", sharpen=False)
+    _upscale_sharpen("ao.png", sharpen=False)
+    Image.new("L", (512, 512), 210).save(os.path.join(dir_2k, "metallic.png"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--size", type=int, default=512, help="Synthesis grid size (512, 1024, 2048, or 4096)")
+    parser.add_argument("--size", type=int, default=1024, help="Synthesis grid size (512, 1024, 2048, or 4096)")
+    parser.add_argument(
+        "--only-procedural",
+        action="store_true",
+        help="Only regenerate procedural sets (preserves Poly Haven CC0 photogrammetry sets)",
+    )
     args = parser.parse_args()
 
     s = args.size
     print(f"[PBR] Synthesizing seamless physical material maps (grid={s}px)...")
-    build_rock(s)
-    print("  -> rock OK")
-    build_snow(s)
-    print("  -> snow OK")
-    build_grass(s)
-    print("  -> grass OK")
+    if not args.only_procedural:
+        build_rock(s)
+        print("  -> rock OK")
+        build_snow(s)
+        print("  -> snow OK")
+        build_grass(s)
+        print("  -> grass OK")
+        build_forest_floor(s)
+        print("  -> forest_floor OK")
+        build_seamless_sky_panorama()
+        print("  -> sky equirectangular panorama OK")
+        build_app_icon_and_wordmark_png()
+        print("  -> app icon & wordmark PNG OK")
+
     build_aerospace_metal(s)
     print("  -> aerospace_metal OK")
     build_ocean_wave(s)
     print("  -> ocean_wave OK")
-    build_forest_floor(s)
-    print("  -> forest_floor OK")
     build_water_droplets(s)
     print("  -> water_droplets OK")
     build_building_facade(s)
     print("  -> building_facade OK")
-    build_seamless_sky_panorama()
-    print("  -> sky equirectangular panorama OK")
-    build_app_icon_and_wordmark_png()
-    print("  -> app icon & wordmark PNG OK")
+    build_industrial_steel_2k()
+    print("  -> industrial_steel 2K OK")
 
 
 if __name__ == "__main__":

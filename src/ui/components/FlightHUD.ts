@@ -1,3 +1,4 @@
+import { WEATHER_LIST } from '../../config/environmentsCatalog.ts';
 import type { WeatherId } from '../../types/environment.ts';
 import type { MissionRuntimeStatus } from '../../types/mission.ts';
 import type { CameraMode } from '../../types/settings.ts';
@@ -18,8 +19,13 @@ export class FlightHUD {
   private pitchLadderGroup: SVGGElement;
   private radarPip: HTMLDivElement;
   private perfOverlay: HTMLDivElement;
+  private weatherSelect: HTMLSelectElement;
   private alertTimeout = 0;
   private lastHudDrawMs = 0;
+  private lastMissionDrawMs = 0;
+  private lastPerfDrawMs = 0;
+  private lastObjText = '';
+  private lastDistText = '';
   private lastPitchTx = '';
 
   constructor(handlers: {
@@ -45,6 +51,11 @@ export class FlightHUD {
         </div>
 
         <div class="hud-top-right">
+          <select id="hud-weather-select" class="hud-weather-pill" aria-label="Live Weather Switcher">
+            ${WEATHER_LIST.map(
+              (w) => `<option value="${w.id}">WX: ${w.label.toUpperCase()}</option>`
+            ).join('')}
+          </select>
           <button type="button" id="hud-pause-btn" class="mil-btn" style="padding:6px 12px;font-size:0.8rem">PAUSE</button>
         </div>
       </div>
@@ -98,7 +109,12 @@ export class FlightHUD {
     this.pitchLadderGroup = this.el.querySelector('#hud-pitch-ladder')!;
     this.radarPip = this.el.querySelector('#hud-radar-pip')!;
     this.perfOverlay = this.el.querySelector('#hud-perf-overlay')!;
+    this.weatherSelect = this.el.querySelector('#hud-weather-select')!;
 
+    this.weatherSelect.addEventListener('change', () => {
+      handlers.onWeatherChange?.(this.weatherSelect.value as WeatherId);
+      this.weatherSelect.blur();
+    });
     this.el.querySelector('#hud-pause-btn')!.addEventListener('click', handlers.onPause);
   }
 
@@ -107,7 +123,9 @@ export class FlightHUD {
     this.el.classList.toggle('hud-photo-mode', visible && isPhotoMode);
   }
 
-  syncWeather(_id: WeatherId): void {}
+  syncWeather(id: WeatherId): void {
+    this.weatherSelect.value = id;
+  }
 
   setCameraMode(_mode: CameraMode): void {}
 
@@ -142,7 +160,14 @@ export class FlightHUD {
   }
 
   updateMission(status: MissionRuntimeStatus, telemetry: TelemetrySnapshot): void {
-    this.objEl.textContent = status.objectiveText;
+    const now = performance.now();
+    if (now - this.lastMissionDrawMs < 65 && status.objectiveText === this.lastObjText) return;
+    this.lastMissionDrawMs = now;
+
+    if (status.objectiveText !== this.lastObjText) {
+      this.lastObjText = status.objectiveText;
+      this.objEl.textContent = status.objectiveText;
+    }
     const timerSuffix =
       status.remainingSec > 0
         ? ` • ${String(Math.floor(status.remainingSec / 60)).padStart(2, '0')}:${String(
@@ -151,7 +176,11 @@ export class FlightHUD {
         : '';
 
     if (status.activeWaypoint) {
-      this.distEl.textContent = `TGT ${status.distanceToTargetM} M${timerSuffix}`;
+      const distStr = `TGT ${status.distanceToTargetM} M${timerSuffix}`;
+      if (distStr !== this.lastDistText) {
+        this.lastDistText = distStr;
+        this.distEl.textContent = distStr;
+      }
       const dx = status.activeWaypoint[0] - telemetry.worldX;
       const dz = status.activeWaypoint[2] - telemetry.worldZ;
       const worldAngle = Math.atan2(dx, -dz);
@@ -163,7 +192,11 @@ export class FlightHUD {
       this.radarPip.style.top = `${pyPct.toFixed(1)}%`;
       this.radarPip.style.opacity = '1';
     } else {
-      this.distEl.textContent = `OPEN AIRSPACE${timerSuffix}`;
+      const openStr = `OPEN AIRSPACE${timerSuffix}`;
+      if (openStr !== this.lastDistText) {
+        this.lastDistText = openStr;
+        this.distEl.textContent = openStr;
+      }
       this.radarPip.style.opacity = '0.2';
     }
   }
@@ -171,6 +204,9 @@ export class FlightHUD {
   updatePerformance(perf: PerformanceSnapshot, show: boolean): void {
     this.perfOverlay.classList.toggle('hidden', !show);
     if (!show) return;
+    const now = performance.now();
+    if (now - this.lastPerfDrawMs < 250) return;
+    this.lastPerfDrawMs = now;
     this.perfOverlay.innerHTML = `
       <div>${perf.backend} • ${perf.fps} FPS (${perf.frameTimeMs} ms)</div>
       <div>DRAW ${perf.drawCalls} • TRIS ${perf.triangles.toLocaleString()}</div>

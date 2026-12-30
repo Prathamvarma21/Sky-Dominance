@@ -8,6 +8,8 @@ export class AircraftController {
   public rig: LoadedAircraftRig | null = null;
   private gearDeployed = false;
   private gearBlend = 0; // 0 = retracted, 1 = deployed
+  private lastRainGloss = -1;
+  private tmpWorldTip = new THREE.Vector3();
   private wingtipTrails: {
     line: THREE.Line;
     positions: Float32Array;
@@ -82,7 +84,8 @@ export class AircraftController {
     speedKts: number,
     gForce: number,
     cameraPos: THREE.Vector3,
-    assetManager: { setRigLOD: (rig: LoadedAircraftRig, dist: number) => void }
+    assetManager: { setRigLOD: (rig: LoadedAircraftRig, dist: number) => void },
+    rainIntensity = 0
   ): void {
     if (!this.rig) return;
 
@@ -130,10 +133,25 @@ export class AircraftController {
       plume.scale.set(boostActive ? 1.25 : 0.92, boostActive ? 1.25 : 0.92, plumeScaleZ);
     }
 
-    // Subtle navigation strobe pulse
-    const strobe = Math.sin(elapsedTime * 5.2) > 0.78 ? 2.4 : 0.5;
+    // Subtle navigation strobe pulse + HDR bulb glow + wet-airframe gloss in rain
+    const strobeOn = Math.sin(elapsedTime * 5.2) > 0.78;
+    const strobe = strobeOn ? 2.8 : 0.6;
     for (const l of this.rig.navPointLights) {
       l.intensity = strobe;
+    }
+    const bulbMul = strobeOn ? 1.35 : 0.45;
+    for (const nb of this.rig.navBulbMeshes) {
+      const m = nb.mesh.material as THREE.MeshBasicMaterial;
+      m.color.copy(nb.baseColor).multiplyScalar(bulbMul);
+    }
+    if (Math.abs(rainIntensity - this.lastRainGloss) > 0.005) {
+      this.lastRainGloss = rainIntensity;
+      for (const am of this.rig.airframeMaterials) {
+        am.mat.roughness = THREE.MathUtils.lerp(am.baseRoughness, Math.max(0.14, am.baseRoughness * 0.44), rainIntensity);
+        am.mat.envMapIntensity = THREE.MathUtils.lerp(am.baseEnv, am.baseEnv * 1.45, rainIntensity);
+        am.mat.clearcoat = THREE.MathUtils.lerp(am.baseClearcoat, 0.90, rainIntensity);
+        am.mat.clearcoatRoughness = THREE.MathUtils.lerp(am.baseClearcoatRoughness, 0.06, rainIntensity);
+      }
     }
 
     // Wingtip condensation trails during high-G turns or high speed
@@ -147,9 +165,10 @@ export class AircraftController {
     for (let i = 0; i < this.wingtipTrails.length && i < offsets.length; i++) {
       const tr = this.wingtipTrails[i];
       tr.material.opacity = vaporOpacity;
-      const worldTip = new THREE.Vector3(...offsets[i]).applyQuaternion(quaternion).add(position);
-      tr.points.pop();
-      tr.points.unshift(worldTip);
+      const tip = this.tmpWorldTip.set(offsets[i][0], offsets[i][1], offsets[i][2]).applyQuaternion(quaternion).add(position);
+      const last = tr.points.pop()!;
+      last.copy(tip);
+      tr.points.unshift(last);
       for (let k = 0; k < TRAIL_POINTS; k++) {
         tr.positions[k * 3] = tr.points[k].x;
         tr.positions[k * 3 + 1] = tr.points[k].y;

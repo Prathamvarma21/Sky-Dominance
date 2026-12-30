@@ -4,6 +4,8 @@ export type CloudQualityLevel = 'billboard' | 'layered' | 'volumetric_low' | 'vo
 
 export type ShadowQualityLevel = 'off' | 'low' | 'medium' | 'high';
 
+export type ColorGradingPreset = 'cinematic' | 'tactical' | 'vivid' | 'natural';
+
 export type CameraMode =
   | 'chase'
   | 'cockpit'
@@ -43,6 +45,11 @@ export interface GraphicsSettings {
   shadowQuality: ShadowQualityLevel;
   textureTier: '1k' | '2k';
   bloomEnabled: boolean;
+  smaaEnabled: boolean;
+  sharpness: number;            // 0.0 .. 0.6
+  planarReflections: boolean;
+  volumetricFog: boolean;
+  colorGradingPreset: ColorGradingPreset;
   dynamicResolution: boolean;
   showPerfOverlay: boolean;
   preferWebGPU: boolean;

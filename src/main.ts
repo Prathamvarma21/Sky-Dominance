@@ -47,6 +47,7 @@ async function bootstrap(): Promise<void> {
     // Non-native browser environment
   }
 
+  engine.pauseBackgroundRender = true;
   engine.startLoop();
 
   // Preload essential startup assets (Selected Aircraft GLB & Hangar GLB + HDRI + PBR)

@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import terrainVert from '../shaders/terrain.vert.glsl?raw';
 import terrainFrag from '../shaders/terrain.frag.glsl?raw';
 import type { AssetManager } from '../core/AssetManager.ts';
-import type { EnvironmentSpec, WeatherStateParams } from '../types/environment.ts';
-import type { GraphicsSettings } from '../types/settings.ts';
+import type { EnvironmentId, EnvironmentSpec, WeatherStateParams } from '../types/environment.ts';
+import type { GraphicsQualityPreset, GraphicsSettings } from '../types/settings.ts';
 import type { TerrainChunkRequest, TerrainChunkResponse, TerrainDemMessage } from './TerrainWorker.ts';
 import { setActiveDemGrid, type DemMeta } from './demStore.ts';
 import { sampleTerrainHeight } from './terrainHeight.ts';
@@ -27,8 +27,15 @@ export class TerrainStreamingSystem {
   private terrainMaterial: THREE.ShaderMaterial;
   private chunkSize = 1400;
   private viewRingRadius = 4;
+  private preset: GraphicsQualityPreset = 'HIGH';
   private currentTier: '1k' | '2k' = '1k';
   private pendingTexturesLoaded = false;
+  private packedNrmaCache = new Map<string, THREE.DataTexture>();
+  private demCache = new Map<
+    EnvironmentId,
+    { meta: DemMeta; heights: Float32Array; orthoTex: THREE.Texture | null }
+  >();
+  private activeDemEnvId: EnvironmentId | null = null;
   private demGeneration = 0;
   private demReadyPromise: Promise<void> = Promise.resolve();
   private onDemLoaded?: () => void;
@@ -42,26 +49,28 @@ export class TerrainStreamingSystem {
     graphics: GraphicsSettings
   ) {
     this.envSpec = envSpec;
+    this.preset = graphics.preset;
     this.currentTier = graphics.textureTier;
     this.viewRingRadius =
-      graphics.preset === 'LOW' ? 2 : graphics.preset === 'MEDIUM' ? 3 : graphics.preset === 'HIGH' ? 4 : 5;
+      graphics.preset === 'LOW' ? 2 : graphics.preset === 'MEDIUM' ? 3 : 4;
 
-    const fallbackTex = this.createSolidDataTexture(128, 128, 128);
-    const fallbackNormal = this.createSolidDataTexture(128, 128, 255);
+    const fallbackTex = this.createSolidDataTexture(128, 128, 128, 255);
+    const fallbackNrma = this.createSolidDataTexture(128, 128, 210, 255);
+    const fallbackNormal = this.createSolidDataTexture(128, 128, 255, 255);
 
     this.terrainMaterial = new THREE.ShaderMaterial({
       vertexShader: terrainVert,
       fragmentShader: terrainFrag,
       uniforms: {
         uRockAlbedo: { value: fallbackTex },
-        uRockNormal: { value: fallbackNormal },
+        uRockNRMA: { value: fallbackNrma },
         uSnowAlbedo: { value: fallbackTex },
-        uSnowNormal: { value: fallbackNormal },
+        uSnowNRMA: { value: fallbackNrma },
         uGrassAlbedo: { value: fallbackTex },
-        uGrassNormal: { value: fallbackNormal },
+        uGrassNRMA: { value: fallbackNrma },
         uForestAlbedo: { value: fallbackTex },
         uSandAlbedo: { value: fallbackTex },
-        uSandNormal: { value: fallbackNormal },
+        uSandNRMA: { value: fallbackNrma },
         uMacroOrtho: { value: fallbackTex },
         uHasMacroOrtho: { value: 0.0 },
         uMacroSpan: { value: 15400.0 },
@@ -97,47 +106,151 @@ export class TerrainStreamingSystem {
     void this.loadTerrainTextures(graphics.textureTier);
   }
 
-  private createSolidDataTexture(r: number, g: number, b: number): THREE.DataTexture {
-    const tex = new THREE.DataTexture(new Uint8Array([r, g, b, 255]), 1, 1);
+  private createSolidDataTexture(r: number, g: number, b: number, a: number): THREE.DataTexture {
+    const tex = new THREE.DataTexture(new Uint8Array([r, g, b, a]), 1, 1);
     tex.needsUpdate = true;
     return tex;
+  }
+
+  private packCanvas: HTMLCanvasElement | null = null;
+  private packCtx: CanvasRenderingContext2D | null = null;
+
+  private packNRMA(
+    key: string,
+    normalTex: THREE.Texture | null,
+    roughTex: THREE.Texture | null,
+    aoTex: THREE.Texture | null,
+    packSize: number
+  ): THREE.DataTexture | null {
+    const cached = this.packedNrmaCache.get(key);
+    if (cached) return cached;
+    if (!normalTex?.image) return null;
+
+    if (!this.packCanvas) {
+      this.packCanvas = document.createElement('canvas');
+      this.packCtx = this.packCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    const canvas = this.packCanvas;
+    const ctx = this.packCtx;
+    if (!ctx) return null;
+    if (canvas.width !== packSize || canvas.height !== packSize) {
+      canvas.width = packSize;
+      canvas.height = packSize;
+    }
+
+    const extract = (tex: THREE.Texture | null): Uint8ClampedArray | null => {
+      if (!tex?.image) return null;
+      ctx.clearRect(0, 0, packSize, packSize);
+      ctx.drawImage(tex.image as CanvasImageSource, 0, 0, packSize, packSize);
+      return ctx.getImageData(0, 0, packSize, packSize).data;
+    };
+
+    const nData = extract(normalTex);
+    if (!nData) return null;
+    const rData = extract(roughTex);
+    const aData = extract(aoTex);
+
+    const len = packSize * packSize;
+    const packed = new Uint8Array(len * 4);
+    for (let i = 0; i < len; i++) {
+      const i4 = i * 4;
+      packed[i4] = nData[i4];
+      packed[i4 + 1] = nData[i4 + 1];
+      packed[i4 + 2] = rData ? rData[i4] : 210;
+      packed[i4 + 3] = aData ? aData[i4] : 255;
+    }
+
+    const nrma = new THREE.DataTexture(packed, packSize, packSize, THREE.RGBAFormat);
+    nrma.wrapS = THREE.RepeatWrapping;
+    nrma.wrapT = THREE.RepeatWrapping;
+    nrma.colorSpace = THREE.NoColorSpace;
+    nrma.generateMipmaps = true;
+    nrma.minFilter = THREE.LinearMipmapLinearFilter;
+    nrma.magFilter = THREE.LinearFilter;
+    nrma.anisotropy = this.assets.maxAnisotropy;
+    nrma.needsUpdate = true;
+
+    this.packedNrmaCache.set(key, nrma);
+    return nrma;
+  }
+
+  private yieldToMain(): Promise<void> {
+    return new Promise((resolve) => window.setTimeout(resolve, 0));
+  }
+
+  private async loadOptional(url: string, srgb: boolean): Promise<THREE.Texture | null> {
+    return this.assets.loadTexture(url, { repeat: true, srgb }).catch(() => null);
   }
 
   async loadTerrainTextures(tier: '1k' | '2k'): Promise<void> {
     if (this.pendingTexturesLoaded && this.currentTier === tier) return;
     this.currentTier = tier;
-    try {
-      const [rockA, rockN, snowA, snowN, grassA, grassN, forestA, sandA, sandN, facadeA, waveN] = await Promise.all([
-        this.assets.loadTexture(`./assets/textures/pbr/rock/${tier}/albedo.jpg`, { repeat: true, srgb: true }),
-        this.assets.loadTexture(`./assets/textures/pbr/rock/${tier}/normal.png`, { repeat: true, srgb: false }),
-        this.assets.loadTexture(`./assets/textures/pbr/snow/${tier}/albedo.jpg`, { repeat: true, srgb: true }),
-        this.assets.loadTexture(`./assets/textures/pbr/snow/${tier}/normal.png`, { repeat: true, srgb: false }),
-        this.assets.loadTexture(`./assets/textures/pbr/grass/${tier}/albedo.jpg`, { repeat: true, srgb: true }),
-        this.assets.loadTexture(`./assets/textures/pbr/grass/${tier}/normal.png`, { repeat: true, srgb: false }),
-        this.assets.loadTexture(`./assets/textures/pbr/forest_floor/${tier}/albedo.jpg`, { repeat: true, srgb: true }),
-        this.assets.loadTexture(`./assets/textures/pbr/desert_sand/${tier}/albedo.jpg`, { repeat: true, srgb: true }),
-        this.assets.loadTexture(`./assets/textures/pbr/desert_sand/${tier}/normal.png`, { repeat: true, srgb: false }),
-        this.assets.loadTexture(`./assets/textures/pbr/building_facade/${tier}/albedo.jpg`, { repeat: true, srgb: true }),
-        this.assets.loadTexture(`./assets/textures/pbr/ocean_wave/${tier}/normal.png`, { repeat: true, srgb: false }),
-      ]);
-      this.terrainMaterial.uniforms.uRockAlbedo.value = rockA;
-      this.terrainMaterial.uniforms.uRockNormal.value = rockN;
-      this.terrainMaterial.uniforms.uSnowAlbedo.value = snowA;
-      this.terrainMaterial.uniforms.uSnowNormal.value = snowN;
-      this.terrainMaterial.uniforms.uGrassAlbedo.value = grassA;
-      this.terrainMaterial.uniforms.uGrassNormal.value = grassN;
-      this.terrainMaterial.uniforms.uForestAlbedo.value = forestA;
-      this.terrainMaterial.uniforms.uSandAlbedo.value = sandA;
-      this.terrainMaterial.uniforms.uSandNormal.value = sandN;
-      this.terrainMaterial.uniforms.uFacadeAlbedo.value = facadeA;
-      this.terrainMaterial.uniforms.uWaveNormal.value = waveN;
-      this.pendingTexturesLoaded = true;
-    } catch {
-      // Safe fallback remains active
-    }
+    const packSize = tier === '2k' ? 512 : 256;
+
+    const [
+      rockA, rockN, rockR, rockAo,
+      snowA, snowN, snowR, snowAo,
+      grassA, grassN, grassR, grassAo,
+      forestA,
+      sandA, sandN, sandR, sandAo,
+      facadeA, waveN,
+    ] = await Promise.all([
+      this.loadOptional(`./assets/textures/pbr/rock/${tier}/albedo.jpg`, true),
+      this.loadOptional(`./assets/textures/pbr/rock/${tier}/normal.png`, false),
+      this.loadOptional(`./assets/textures/pbr/rock/${tier}/roughness.png`, false),
+      this.loadOptional(`./assets/textures/pbr/rock/${tier}/ao.png`, false),
+      this.loadOptional(`./assets/textures/pbr/snow/${tier}/albedo.jpg`, true),
+      this.loadOptional(`./assets/textures/pbr/snow/${tier}/normal.png`, false),
+      this.loadOptional(`./assets/textures/pbr/snow/${tier}/roughness.png`, false),
+      this.loadOptional(`./assets/textures/pbr/snow/${tier}/ao.png`, false),
+      this.loadOptional(`./assets/textures/pbr/grass/${tier}/albedo.jpg`, true),
+      this.loadOptional(`./assets/textures/pbr/grass/${tier}/normal.png`, false),
+      this.loadOptional(`./assets/textures/pbr/grass/${tier}/roughness.png`, false),
+      this.loadOptional(`./assets/textures/pbr/grass/${tier}/ao.png`, false),
+      this.loadOptional(`./assets/textures/pbr/forest_floor/${tier}/albedo.jpg`, true),
+      this.loadOptional(`./assets/textures/pbr/desert_sand/${tier}/albedo.jpg`, true),
+      this.loadOptional(`./assets/textures/pbr/desert_sand/${tier}/normal.png`, false),
+      this.loadOptional(`./assets/textures/pbr/desert_sand/${tier}/roughness.png`, false),
+      this.loadOptional(`./assets/textures/pbr/desert_sand/${tier}/ao.png`, false),
+      this.loadOptional(`./assets/textures/pbr/building_facade/${tier}/albedo.jpg`, true),
+      this.loadOptional(`./assets/textures/pbr/ocean_wave/${tier}/normal.png`, false),
+    ]);
+
+    const u = this.terrainMaterial.uniforms;
+    if (rockA) u.uRockAlbedo.value = rockA;
+    if (snowA) u.uSnowAlbedo.value = snowA;
+    if (grassA) u.uGrassAlbedo.value = grassA;
+    if (forestA) u.uForestAlbedo.value = forestA;
+    if (sandA) u.uSandAlbedo.value = sandA;
+    if (facadeA) u.uFacadeAlbedo.value = facadeA;
+    if (waveN) u.uWaveNormal.value = waveN;
+
+    const rockNrma = this.packNRMA(`rock_${tier}`, rockN, rockR, rockAo, packSize);
+    if (rockNrma) u.uRockNRMA.value = rockNrma;
+    await this.yieldToMain();
+    const snowNrma = this.packNRMA(`snow_${tier}`, snowN, snowR, snowAo, packSize);
+    if (snowNrma) u.uSnowNRMA.value = snowNrma;
+    await this.yieldToMain();
+    const grassNrma = this.packNRMA(`grass_${tier}`, grassN, grassR, grassAo, packSize);
+    if (grassNrma) u.uGrassNRMA.value = grassNrma;
+    await this.yieldToMain();
+    const sandNrma = this.packNRMA(`sand_${tier}`, sandN, sandR, sandAo, packSize);
+    if (sandNrma) u.uSandNRMA.value = sandNrma;
+
+    this.pendingTexturesLoaded = true;
   }
 
   setEnvironment(envSpec: EnvironmentSpec, onDemLoaded?: () => void): void {
+    if (
+      this.envSpec.id === envSpec.id &&
+      this.activeDemEnvId === envSpec.id &&
+      this.worldOriginOffset.lengthSq() === 0
+    ) {
+      this.onDemLoaded = onDemLoaded;
+      this.demReadyPromise = Promise.resolve();
+      return;
+    }
+
     this.envSpec = envSpec;
     this.onDemLoaded = onDemLoaded;
     this.worldOriginOffset.set(0, 0, 0);
@@ -188,40 +301,49 @@ export class TerrainStreamingSystem {
     const gen = ++this.demGeneration;
     const id = envSpec.id;
     try {
-      const [metaRes, orthoTex] = await Promise.all([
-        fetch(`./assets/terrain/${id}_meta.json`).then((r) => {
-          if (!r.ok) throw new Error(`Missing DEM metadata for ${id}`);
-          return r.json() as Promise<DemMeta>;
-        }),
-        this.assets
-          .loadTexture(`./assets/terrain/${id}_ortho.jpg`, {
-            repeat: true,
-            srgb: true,
-            flipY: false,
-            anisotropy: 8,
-          })
-          .catch(() => null),
-      ]);
-      if (gen !== this.demGeneration) return;
+      let cached = this.demCache.get(id);
+      if (!cached) {
+        const [metaRes, orthoTex] = await Promise.all([
+          fetch(`./assets/terrain/${id}_meta.json`).then((r) => {
+            if (!r.ok) throw new Error(`Missing DEM metadata for ${id}`);
+            return r.json() as Promise<DemMeta>;
+          }),
+          this.assets
+            .loadTexture(`./assets/terrain/${id}_ortho.jpg`, {
+              repeat: true,
+              srgb: true,
+              flipY: false,
+              anisotropy: 8,
+            })
+            .catch(() => null),
+        ]);
+        if (gen !== this.demGeneration) return;
 
-      if (orthoTex) {
-        orthoTex.wrapS = THREE.MirroredRepeatWrapping;
-        orthoTex.wrapT = THREE.MirroredRepeatWrapping;
-        orthoTex.needsUpdate = true;
-        this.terrainMaterial.uniforms.uMacroOrtho.value = orthoTex;
-        this.terrainMaterial.uniforms.uMacroSpan.value = metaRes.worldSpanM;
+        if (orthoTex) {
+          orthoTex.wrapS = THREE.MirroredRepeatWrapping;
+          orthoTex.wrapT = THREE.MirroredRepeatWrapping;
+          orthoTex.needsUpdate = true;
+        }
+
+        const heights = await this.decodeRg16Png(`./assets/terrain/${id}_dem.png`, metaRes);
+        if (gen !== this.demGeneration) return;
+        cached = { meta: metaRes, heights, orthoTex };
+        this.demCache.set(id, cached);
+      }
+
+      if (cached.orthoTex) {
+        this.terrainMaterial.uniforms.uMacroOrtho.value = cached.orthoTex;
+        this.terrainMaterial.uniforms.uMacroSpan.value = cached.meta.worldSpanM;
         this.terrainMaterial.uniforms.uHasMacroOrtho.value = 1.0;
       }
 
-      const heights = await this.decodeRg16Png(`./assets/terrain/${id}_dem.png`, metaRes);
-      if (gen !== this.demGeneration) return;
-
-      setActiveDemGrid({ envId: id, meta: metaRes, heights });
-      const workerHeights = heights.slice();
+      this.activeDemEnvId = id;
+      setActiveDemGrid({ envId: id, meta: cached.meta, heights: cached.heights });
+      const workerHeights = cached.heights.slice();
       const demMsg: TerrainDemMessage = {
         type: 'setDem',
         envId: id,
-        meta: metaRes,
+        meta: cached.meta,
         heights: workerHeights,
       };
       this.worker.postMessage(demMsg, [workerHeights.buffer]);
@@ -235,15 +357,13 @@ export class TerrainStreamingSystem {
   }
 
   applyGraphicsSettings(graphics: GraphicsSettings): void {
+    this.preset = graphics.preset;
     this.viewRingRadius =
-      graphics.preset === 'LOW' ? 2 : graphics.preset === 'MEDIUM' ? 3 : graphics.preset === 'HIGH' ? 4 : 5;
+      graphics.preset === 'LOW' ? 2 : graphics.preset === 'MEDIUM' ? 3 : 4;
     this.lastGridCx = Number.NaN;
     void this.loadTerrainTextures(graphics.textureTier);
   }
 
-  /**
-   * Floating-origin re-centering when aircraft drifts > 6000m from current scene origin.
-   */
   checkAndApplyFloatingOrigin(
     aircraftPos: THREE.Vector3,
     onWorldShift: (dx: number, dz: number) => void
@@ -277,6 +397,19 @@ export class TerrainStreamingSystem {
     );
   }
 
+  private getSegmentLOD(distChunks: number): number {
+    if (this.preset === 'ULTRA') {
+      return distChunks <= 1.5 ? 64 : distChunks <= 2.9 ? 32 : 14;
+    }
+    if (this.preset === 'HIGH') {
+      return distChunks <= 1.5 ? 56 : distChunks <= 2.9 ? 28 : 12;
+    }
+    if (this.preset === 'MEDIUM') {
+      return distChunks <= 1.5 ? 44 : distChunks <= 2.9 ? 22 : 10;
+    }
+    return distChunks <= 1.5 ? 32 : distChunks <= 2.9 ? 16 : 8;
+  }
+
   update(
     elapsedTime: number,
     cameraPos: THREE.Vector3,
@@ -302,8 +435,7 @@ export class TerrainStreamingSystem {
     const centerCx = Math.round(absCamX / this.chunkSize);
     const centerCz = Math.round(absCamZ / this.chunkSize);
 
-    // Upload queued worker chunks incrementally (max 5/frame) to prevent frame stalls
-    for (let q = 0; q < 5 && this.pendingBuildQueue.length > 0; q++) {
+    for (let q = 0; q < 2 && this.pendingBuildQueue.length > 0; q++) {
       this.uploadChunkMesh(this.pendingBuildQueue.shift()!);
     }
 
@@ -321,7 +453,7 @@ export class TerrainStreamingSystem {
         const distChunks = Math.hypot(dx, dz);
         if (distChunks > this.viewRingRadius + 0.6) continue;
 
-        const segments = distChunks <= 1.5 ? 56 : distChunks <= 2.9 ? 28 : 14;
+        const segments = this.getSegmentLOD(distChunks);
         const key = `${cx}_${cz}_${segments}`;
         needed.add(key);
 
@@ -343,7 +475,6 @@ export class TerrainStreamingSystem {
       }
     }
 
-    // Evict chunks outside ring or superseded by a closer LOD at same (cx,cz)
     const activeCoords = new Set<string>();
     for (const key of needed) {
       const [cx, cz] = key.split('_');
@@ -420,6 +551,10 @@ export class TerrainStreamingSystem {
   dispose(scene: THREE.Scene): void {
     this.clearAllChunks();
     this.worker.terminate();
+    for (const tex of this.packedNrmaCache.values()) {
+      tex.dispose();
+    }
+    this.packedNrmaCache.clear();
     this.terrainMaterial.dispose();
     scene.remove(this.group);
   }

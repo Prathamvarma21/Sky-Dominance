@@ -67,6 +67,8 @@ export class Engine {
   private lastTimeMs = performance.now();
   private elapsedTime = 0;
   private statsSaveTimer = 0;
+  private hangarSunDir = new THREE.Vector3(-0.34, 0.42, -0.84).normalize();
+  private hangarOriginOffset = new THREE.Vector3();
   private onPauseRequested?: () => void;
   private onPerformanceSample?: (perf: PerformanceSnapshot) => void;
   private onViewportChanged?: () => void;
@@ -116,6 +118,7 @@ export class Engine {
       this.rendering,
       initialSettings.graphics
     );
+    void this.loadRainDropletTexture(initialSettings.graphics.textureTier);
     this.combat = new FictionalCombatSystem(this.flightScene);
     this.aiOpponents = new AIOpponentController(this.flightScene, this.aircraftAssets);
     this.missions = new MissionManager(this.flightScene);
@@ -238,6 +241,7 @@ export class Engine {
       this.hangar.setInteractiveMode(interactiveOrbit);
       this.rendering.bindSceneAndCamera(this.hangar.scene, this.hangar.camera);
       this.rendering.setExposure(1.0);
+      await this.rendering.warmupScene(this.hangar.scene, this.hangar.camera);
     }
   }
 
@@ -333,14 +337,17 @@ export class Engine {
 
     this.rendering.bindSceneAndCamera(this.flightScene, this.cameraController.camera);
     this.mobileControls.setVisible(!this.photoMode);
-    // Warm up initial terrain ring synchronously before first rendered frame
+    await this.environment.whenReady(1800);
+    // Warm up initial terrain ring & shaders once DEM is ready
     this.environment.update(
+      0.016,
       this.elapsedTime,
       this.cameraController.camera.position,
       this.physics.position,
       this.weather.sunDirection,
       this.weather.current
     );
+    await this.rendering.warmupScene(this.flightScene, this.cameraController.camera);
   }
 
   async restartCurrentSortie(): Promise<void> {
@@ -354,12 +361,28 @@ export class Engine {
     void this.environment.applyWeatherHDRI(weatherId);
   }
 
+  private loadRainDropletTexture(tier: '1k' | '2k'): Promise<void> {
+    return this.assets
+      .loadTexture(`./assets/textures/pbr/water_droplets/${tier}/normal.png`, {
+        repeat: true,
+        srgb: false,
+      })
+      .then((tex) => {
+        this.rendering.setRainDropletTexture(tex);
+      })
+      .catch(() => {
+        // Fallback droplet texture stays active
+      });
+  }
+
   applySettings(next: UserSettings): void {
     this.settings = next;
     this.rendering.applyGraphicsSettings(next.graphics);
+    this.hangar.applyGraphicsSettings(next.graphics);
     this.weather.applyShadowResolution(next.graphics.shadowQuality);
     this.clouds.setQuality(next.graphics.cloudQuality);
     this.environment.applyGraphicsSettings(next.graphics);
+    void this.loadRainDropletTexture(next.graphics.textureTier);
     this.audio.applySettings(next.audio);
     this.input.updateSettings(next.controls);
     this.cameraController.setBaseFov(next.controls.fovDeg);
@@ -412,10 +435,37 @@ export class Engine {
     if (this.sceneMode === 'hangar') {
       if (!this.pauseBackgroundRender) {
         this.hangar.update(dt, this.elapsedTime);
+        this.hangar.renderReflection(this.settings.graphics);
+        this.rendering.setBloomProfile(0.42, 0.55, 1.02);
+        const hangarSteps =
+          this.settings.graphics.preset === 'ULTRA'
+            ? 8
+            : this.settings.graphics.preset === 'HIGH'
+            ? 6
+            : 5;
+        this.rendering.updateVolumetricFog({
+          camera: this.hangar.camera,
+          worldOriginOffset: this.hangarOriginOffset,
+          sunDirection: this.hangarSunDir,
+          sunColor: [1.0, 0.88, 0.72],
+          fogColor: [0.09, 0.12, 0.16],
+          fogDensity: 0.0028,
+          groundBaseY: 0.0,
+          heightFalloff: 0.08,
+          maxDist: 48,
+          startDist: 2.5,
+          elapsedTime: this.elapsedTime,
+          windSpeed: 2.0,
+          godRayIntensity: 0.35,
+          isHangar: true,
+          steps: hangarSteps,
+        });
+        this.rendering.updateColorGrade(this.hangar.getColorGrade(), 0, 0, this.elapsedTime);
         this.rendering.render();
       }
       this.audio.updateFlightAudio(false, 0, 0, false, false, 0, true);
     } else if (this.sceneMode === 'flight') {
+      const envSpec = ENVIRONMENTS_CATALOG[this.activeEnvironmentId];
       if (!this.paused) {
         const axes = this.input.getFlightInputAxes();
         if (this.input.isActionHeld() && !this.photoMode) {
@@ -497,13 +547,21 @@ export class Engine {
           telemetry.speedKts,
           telemetry.gForce,
           this.cameraController.camera.position,
-          this.aircraftAssets
+          this.aircraftAssets,
+          this.weather.current.rainIntensity
         );
 
-        this.weather.update(dt, this.cameraController.camera.position, this.physics.velocity);
+        this.weather.update(
+          dt,
+          this.cameraController.camera.position,
+          this.physics.velocity,
+          envSpec,
+          telemetry.altitudeM
+        );
         this.rendering.setExposure(this.weather.current.exposure);
 
         this.environment.update(
+          dt,
           this.elapsedTime,
           this.cameraController.camera.position,
           this.physics.position,
@@ -595,17 +653,58 @@ export class Engine {
         this.audio.updateFlightAudio(false, 0, 0, false, false, 0, false);
       }
 
+      this.environment.renderReflection(
+        this.cameraController.camera,
+        this.weather.current,
+        (reflecting) => this.clouds.setReflectionSteps(reflecting)
+      );
+      this.rendering.setBloomProfile(0.46, 0.58, 1.04);
+      const volSteps =
+        this.settings.graphics.preset === 'ULTRA'
+          ? 10
+          : this.settings.graphics.preset === 'HIGH'
+          ? 7
+          : 5;
+      this.rendering.updateVolumetricFog({
+        camera: this.cameraController.camera,
+        worldOriginOffset: this.environment.terrain.worldOriginOffset,
+        sunDirection: this.weather.sunDirection,
+        sunColor: this.weather.current.sunColor,
+        fogColor: this.weather.current.fogColor,
+        fogDensity: this.weather.current.fogDensity * 1.15,
+        groundBaseY: Math.max(envSpec.waterLevel, envSpec.airfieldPosition[1] - 60),
+        heightFalloff: 0.00145,
+        maxDist: 9200,
+        startDist: 85,
+        elapsedTime: this.elapsedTime,
+        windSpeed: this.weather.current.windSpeed,
+        godRayIntensity:
+          0.42 * (1 - this.weather.current.starIntensity * 0.7) * (1 - this.weather.current.cloudDarkness * 0.45),
+        isHangar: false,
+        steps: volSteps,
+      });
+      const speedFactor = THREE.MathUtils.clamp(this.physics.speedMps / 420, 0, 1);
+      this.rendering.updateColorGrade(
+        this.weather.getColorGrade(
+          this.activeEnvironmentId,
+          this.settings.graphics.colorGradingPreset
+        ),
+        this.weather.current.rainIntensity,
+        speedFactor,
+        this.elapsedTime
+      );
       this.rendering.render();
     }
 
-    if (this.sceneMode !== 'none') {
+    if (this.sceneMode !== 'none' && !(this.sceneMode === 'hangar' && this.pauseBackgroundRender)) {
       const perf = this.perfMonitor.recordFrame(
         dt,
         this.rendering.renderer,
         this.rendering.getCurrentScale(),
         this.settings.graphics.dynamicResolution,
         this.rendering.activeBackend,
-        (newScale) => this.rendering.setDynamicScale(newScale)
+        (newScale) => this.rendering.setDynamicScale(newScale),
+        this.settings.graphics.renderScale
       );
       this.onPerformanceSample?.(perf);
     }
@@ -618,6 +717,7 @@ export class Engine {
     const h = Math.max(1, Math.round(vv?.height ?? window.innerHeight));
     this.rendering.resize(w, h);
     this.hangar.resize(w, h);
+    this.environment.resize(w, h);
     this.cameraController.resize(w, h);
     this.mobileControls.refreshVisibility();
     this.onViewportChanged?.();
@@ -651,6 +751,7 @@ export class Engine {
     this.input.dispose();
     this.combat.dispose();
     this.missions.dispose();
+    this.hangar.dispose();
     this.environment.dispose();
     this.clouds.dispose(this.flightScene);
     this.weather.dispose(this.flightScene);

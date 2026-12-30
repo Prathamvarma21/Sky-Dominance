@@ -14,9 +14,11 @@ export class AssetManager {
 
   private textureCache = new Map<string, THREE.Texture>();
   private hdriCache = new Map<string, THREE.DataTexture>();
+  private inFlightHdri = new Map<string, Promise<THREE.DataTexture>>();
   private gltfCache = new Map<string, GLTF>();
   private inFlightGltf = new Map<string, Promise<GLTF>>();
   private inFlightTextures = new Map<string, Promise<THREE.Texture>>();
+  public maxAnisotropy = 8;
 
   constructor(renderer?: THREE.WebGLRenderer) {
     this.textureLoader = new THREE.TextureLoader();
@@ -36,6 +38,7 @@ export class AssetManager {
   }
 
   attachRenderer(renderer: THREE.WebGLRenderer): void {
+    this.maxAnisotropy = Math.min(16, Math.max(4, renderer.capabilities.getMaxAnisotropy()));
     if (this.ktx2Loader) return;
     this.ktx2Loader = new KTX2Loader();
     this.ktx2Loader.setTranscoderPath('./assets/decoders/basis/');
@@ -59,34 +62,45 @@ export class AssetManager {
     const pending = this.inFlightTextures.get(cacheKey);
     if (pending) return pending;
 
-    const promise = new Promise<THREE.Texture>((resolve, reject) => {
-      const onLoaded = (tex: THREE.Texture) => {
-        tex.wrapS = options.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-        tex.wrapT = options.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-        tex.colorSpace = options.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        if (options.flipY !== undefined) tex.flipY = options.flipY;
-        tex.anisotropy = options.anisotropy ?? 4;
-        tex.generateMipmaps = true;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.needsUpdate = true;
-        this.textureCache.set(cacheKey, tex);
-        this.inFlightTextures.delete(cacheKey);
-        resolve(tex);
-      };
+    const loadSingle = (targetUrl: string): Promise<THREE.Texture> =>
+      new Promise<THREE.Texture>((resolve, reject) => {
+        const onLoaded = (tex: THREE.Texture) => {
+          tex.wrapS = options.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+          tex.wrapT = options.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+          tex.colorSpace = options.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+          if (options.flipY !== undefined) tex.flipY = options.flipY;
+          tex.anisotropy = options.anisotropy ?? this.maxAnisotropy;
+          tex.generateMipmaps = true;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.needsUpdate = true;
+          resolve(tex);
+        };
 
-      if (url.endsWith('.ktx2') && this.ktx2Loader) {
-        this.ktx2Loader.load(url, onLoaded, undefined, (err) => {
-          this.inFlightTextures.delete(cacheKey);
-          reject(err);
-        });
-      } else {
-        this.textureLoader.load(url, onLoaded, undefined, (err) => {
-          this.inFlightTextures.delete(cacheKey);
-          reject(err);
-        });
+        if (targetUrl.endsWith('.ktx2') && this.ktx2Loader) {
+          this.ktx2Loader.load(targetUrl, onLoaded, undefined, reject);
+        } else {
+          this.textureLoader.load(targetUrl, onLoaded, undefined, reject);
+        }
+      });
+
+    const promise = (async (): Promise<THREE.Texture> => {
+      try {
+        const tex = await loadSingle(url);
+        this.textureCache.set(cacheKey, tex);
+        return tex;
+      } catch (err) {
+        if (url.includes('/2k/')) {
+          const fallbackUrl = url.replace('/2k/', '/1k/');
+          const tex = await loadSingle(fallbackUrl);
+          this.textureCache.set(cacheKey, tex);
+          return tex;
+        }
+        throw err;
+      } finally {
+        this.inFlightTextures.delete(cacheKey);
       }
-    });
+    })();
 
     this.inFlightTextures.set(cacheKey, promise);
     return promise;
@@ -150,19 +164,33 @@ export class AssetManager {
     const existing = this.hdriCache.get(url);
     if (existing) return existing;
 
-    return new Promise<THREE.DataTexture>((resolve, reject) => {
+    const pending = this.inFlightHdri.get(url);
+    if (pending) return pending;
+
+    const promise = new Promise<THREE.DataTexture>((resolve, reject) => {
       this.rgbeLoader.load(
         url,
         (tex) => {
           tex.mapping = THREE.EquirectangularReflectionMapping;
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.minFilter = THREE.LinearFilter;
+          tex.magFilter = THREE.LinearFilter;
           tex.needsUpdate = true;
           this.hdriCache.set(url, tex);
+          this.inFlightHdri.delete(url);
           resolve(tex);
         },
         undefined,
-        reject
+        (err) => {
+          this.inFlightHdri.delete(url);
+          reject(err);
+        }
       );
     });
+
+    this.inFlightHdri.set(url, promise);
+    return promise;
   }
 
   releaseTexture(urlPrefix: string): void {

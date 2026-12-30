@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import type { GraphicsSettings } from '../types/settings.ts';
+import {
+  CinematicGradeOutputPass,
+  VolumetricFogPass,
+  type ColorGradeParams,
+  type VolumetricFogParams,
+} from './PostProcessingPasses.ts';
+import type { GraphicsQualityPreset, GraphicsSettings } from '../types/settings.ts';
 
 export class RenderingEngine {
   public readonly renderer: THREE.WebGLRenderer;
@@ -13,19 +19,27 @@ export class RenderingEngine {
 
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
+  public readonly volumetricFogPass: VolumetricFogPass;
   private bloomPass: UnrealBloomPass | null = null;
-  private outputPass: OutputPass | null = null;
+  private smaaPass: SMAAPass | null = null;
+  public readonly gradeOutputPass: CinematicGradeOutputPass;
 
   private activeScene: THREE.Scene | null = null;
   private activeCamera: THREE.Camera | null = null;
   private envTarget: THREE.WebGLRenderTarget | null = null;
+  private preset: GraphicsQualityPreset = 'HIGH';
   private currentScale = 1.0;
   private bloomEnabled = true;
+  private smaaEnabled = true;
+  private volumetricFogEnabled = true;
+  private lastW = 0;
+  private lastH = 0;
+  private lastPr = 0;
 
   constructor(canvas: HTMLCanvasElement, settings: GraphicsSettings) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: settings.preset !== 'LOW',
+      antialias: false,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
@@ -41,8 +55,15 @@ export class RenderingEngine {
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.pmremGenerator.compileEquirectangularShader();
 
+    this.volumetricFogPass = new VolumetricFogPass();
+    this.gradeOutputPass = new CinematicGradeOutputPass();
+    this.gradeOutputPass.setSharpness(settings.sharpness);
+
+    this.preset = settings.preset;
     this.currentScale = settings.renderScale;
     this.bloomEnabled = settings.bloomEnabled;
+    this.smaaEnabled = settings.smaaEnabled;
+    this.volumetricFogEnabled = settings.volumetricFog;
 
     this.probeWebGPUCapability();
     this.resize(window.innerWidth, window.innerHeight);
@@ -58,7 +79,6 @@ export class RenderingEngine {
     } catch {
       this.webgpuSupported = false;
     }
-    // Three.js post-processing pipeline uses WebGL 2 reliably with full GLSL shader compatibility across Desktop & Android WebView
     this.activeBackend = 'WebGL2';
   }
 
@@ -66,36 +86,79 @@ export class RenderingEngine {
     this.activeScene = scene;
     this.activeCamera = camera;
 
-    if (!this.composer && this.bloomEnabled) {
-      const width = Math.max(1, Math.floor(window.innerWidth * this.getEffectivePixelRatio()));
-      const height = Math.max(1, Math.floor(window.innerHeight * this.getEffectivePixelRatio()));
-      // Avoid heavy WebGL2 4x MSAA HalfFloat blit overhead every frame; hardware AA handles direct renders cleanly
+    if (!this.composer) {
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      const pr = this.getEffectivePixelRatio(w, h);
+      const width = Math.max(1, Math.floor(w * pr));
+      const height = Math.max(1, Math.floor(h * pr));
+
+      const depthTex = new THREE.DepthTexture(width, height);
+      depthTex.type = THREE.UnsignedIntType;
+      depthTex.format = THREE.DepthFormat;
+
       const rt = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType,
         samples: 0,
+        depthBuffer: true,
+        depthTexture: depthTex,
       });
+
       this.composer = new EffectComposer(this.renderer, rt);
+      this.composer.setPixelRatio(1);
       this.renderPass = new RenderPass(scene, camera);
-      // Half-res selective bloom strictly for solar discs & afterburners (>1.35 HDR)
+
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
-        0.2,
-        0.35,
-        1.35
+        0.46,
+        0.58,
+        1.04
       );
-      this.outputPass = new OutputPass();
+      this.smaaPass = new SMAAPass();
 
       this.composer.addPass(this.renderPass);
+      this.composer.addPass(this.volumetricFogPass);
       this.composer.addPass(this.bloomPass);
-      this.composer.addPass(this.outputPass);
+      this.composer.addPass(this.smaaPass);
+      this.composer.addPass(this.gradeOutputPass);
+      this.lastW = 0;
+      this.resize(w, h);
     } else if (this.renderPass) {
       this.renderPass.scene = scene;
       this.renderPass.camera = camera;
     }
 
+    this.volumetricFogPass.enabled = this.volumetricFogEnabled;
     if (this.bloomPass) {
       this.bloomPass.enabled = this.bloomEnabled;
     }
+    if (this.smaaPass) {
+      this.smaaPass.enabled = this.smaaEnabled;
+    }
+  }
+
+  setBloomProfile(strength: number, radius: number, threshold: number): void {
+    if (!this.bloomPass) return;
+    this.bloomPass.strength = strength;
+    this.bloomPass.radius = radius;
+    this.bloomPass.threshold = threshold;
+  }
+
+  updateVolumetricFog(params: VolumetricFogParams): void {
+    this.volumetricFogPass.updateParams(params);
+  }
+
+  updateColorGrade(
+    grade: ColorGradeParams,
+    rainIntensity = 0,
+    speedFactor = 0,
+    elapsedTime = 0
+  ): void {
+    this.gradeOutputPass.setGrade(grade, rainIntensity, speedFactor, elapsedTime);
+  }
+
+  setRainDropletTexture(tex: THREE.Texture): void {
+    this.gradeOutputPass.setDropletTexture(tex);
   }
 
   applyEnvironmentFromEquirect(equirectTex: THREE.Texture, scene: THREE.Scene, intensity = 0.9): void {
@@ -181,25 +244,39 @@ export class RenderingEngine {
   }
 
   applyGraphicsSettings(settings: GraphicsSettings): void {
+    this.preset = settings.preset;
     this.currentScale = settings.renderScale;
     this.bloomEnabled = settings.bloomEnabled;
+    this.smaaEnabled = settings.smaaEnabled;
+    this.volumetricFogEnabled = settings.volumetricFog;
+    this.gradeOutputPass.setSharpness(settings.sharpness);
     this.renderer.shadowMap.enabled = settings.shadowQuality !== 'off';
     this.renderer.shadowMap.type =
       settings.shadowQuality === 'low' ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.needsUpdate = true;
 
-    if (this.bloomEnabled && !this.composer && this.activeScene && this.activeCamera) {
-      this.bindSceneAndCamera(this.activeScene, this.activeCamera);
-    }
     if (this.bloomPass) {
       this.bloomPass.enabled = settings.bloomEnabled;
     }
+    if (this.smaaPass) {
+      this.smaaPass.enabled = settings.smaaEnabled;
+    }
+    this.volumetricFogPass.enabled = settings.volumetricFog;
     this.resize(window.innerWidth, window.innerHeight);
   }
 
+  async warmupScene(scene: THREE.Scene, camera: THREE.Camera): Promise<void> {
+    try {
+      await this.renderer.compileAsync(scene, camera);
+    } catch {
+      this.renderer.compile(scene, camera);
+    }
+  }
+
   setDynamicScale(scale: number): void {
-    if (Math.abs(this.currentScale - scale) < 0.08) return;
-    this.currentScale = scale;
+    const clamped = Math.max(0.55, Math.min(1.15, scale));
+    if (Math.abs(this.currentScale - clamped) < 0.05) return;
+    this.currentScale = clamped;
     this.resize(window.innerWidth, window.innerHeight);
   }
 
@@ -207,24 +284,54 @@ export class RenderingEngine {
     return this.currentScale;
   }
 
-  private getEffectivePixelRatio(): number {
-    const cap = this.currentScale > 1.02 ? 1.5 : 1.25;
+  private getEffectivePixelRatio(width: number, height: number): number {
+    const cap =
+      this.preset === 'ULTRA'
+        ? 1.6
+        : this.preset === 'HIGH'
+        ? 1.35
+        : this.preset === 'MEDIUM'
+        ? 1.15
+        : 0.95;
+    const maxPixels =
+      this.preset === 'ULTRA'
+        ? 3_000_000
+        : this.preset === 'HIGH'
+        ? 2_100_000
+        : this.preset === 'MEDIUM'
+        ? 1_450_000
+        : 920_000;
     const baseDpr = Math.min(window.devicePixelRatio || 1, cap);
-    return Math.max(0.5, baseDpr * this.currentScale);
+    let pr = Math.max(0.5, baseDpr * this.currentScale);
+    const totalPixels = width * pr * height * pr;
+    if (totalPixels > maxPixels) {
+      pr = Math.max(0.55, Math.sqrt(maxPixels / Math.max(1, width * height)));
+    }
+    return pr;
   }
 
   resize(width: number, height: number): void {
-    const w = Math.max(1, width);
-    const h = Math.max(1, height);
-    const pr = this.getEffectivePixelRatio();
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const pr = this.getEffectivePixelRatio(w, h);
+    if (this.lastW === w && this.lastH === h && Math.abs(this.lastPr - pr) < 0.005) {
+      return;
+    }
+    this.lastW = w;
+    this.lastH = h;
+    this.lastPr = pr;
+
+    const effW = Math.max(1, Math.floor(w * pr));
+    const effH = Math.max(1, Math.floor(h * pr));
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
-    this.composer?.setPixelRatio(pr);
-    this.composer?.setSize(w, h);
-    this.bloomPass?.resolution.set(
-      Math.max(1, Math.floor(w * pr * 0.5)),
-      Math.max(1, Math.floor(h * pr * 0.5))
-    );
+    if (this.composer) {
+      this.composer.setSize(effW, effH);
+      this.bloomPass?.resolution.set(
+        Math.max(1, Math.floor(effW * 0.5)),
+        Math.max(1, Math.floor(effH * 0.5))
+      );
+    }
   }
 
   setExposure(exposure: number): void {
@@ -233,7 +340,7 @@ export class RenderingEngine {
 
   render(): void {
     if (!this.activeScene || !this.activeCamera) return;
-    if (this.composer && this.bloomEnabled) {
+    if (this.composer) {
       this.composer.render();
     } else {
       this.renderer.render(this.activeScene, this.activeCamera);
@@ -242,6 +349,9 @@ export class RenderingEngine {
 
   dispose(): void {
     this.envTarget?.dispose();
+    this.volumetricFogPass.dispose();
+    this.smaaPass?.dispose();
+    this.gradeOutputPass.dispose();
     this.composer?.dispose();
     this.pmremGenerator.dispose();
     this.renderer.dispose();

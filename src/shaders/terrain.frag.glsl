@@ -1,14 +1,14 @@
 precision highp float;
 
 uniform sampler2D uRockAlbedo;
-uniform sampler2D uRockNormal;
+uniform sampler2D uRockNRMA;   // RG = normal.xy, B = roughness, A = ao
 uniform sampler2D uSnowAlbedo;
-uniform sampler2D uSnowNormal;
+uniform sampler2D uSnowNRMA;
 uniform sampler2D uGrassAlbedo;
-uniform sampler2D uGrassNormal;
+uniform sampler2D uGrassNRMA;
 uniform sampler2D uForestAlbedo;
 uniform sampler2D uSandAlbedo;
-uniform sampler2D uSandNormal;
+uniform sampler2D uSandNRMA;
 uniform sampler2D uMacroOrtho;
 uniform float uHasMacroOrtho;
 uniform float uMacroSpan;
@@ -62,14 +62,31 @@ vec3 sampleTriplanar(sampler2D tex, vec3 pos, vec3 blend, float scale) {
   return xProj * blend.x + yProj * blend.y + zProj * blend.z;
 }
 
-vec3 sampleTriplanarNormal(sampler2D normTex, vec3 pos, vec3 normal, vec3 blend, float scale) {
-  vec3 tnx = texture2D(normTex, pos.zy * scale).xyz * 2.0 - 1.0;
-  vec3 tny = texture2D(normTex, pos.xz * scale).xyz * 2.0 - 1.0;
-  vec3 tnz = texture2D(normTex, pos.xy * scale).xyz * 2.0 - 1.0;
-  vec3 nx = vec3(0.0, tnx.y, tnx.x) + normal;
-  vec3 ny = vec3(tny.x, 0.0, tny.y) + normal;
-  vec3 nz = vec3(tnz.x, tnz.y, 0.0) + normal;
-  return normalize(nx * blend.x + ny * blend.y + nz * blend.z);
+vec2 sampleTriplanarPBR(sampler2D nrmaTex, vec3 pos, vec3 normal, vec3 blend, float scale, out vec3 outNormal) {
+  vec4 tx = texture2D(nrmaTex, pos.zy * scale);
+  vec4 ty = texture2D(nrmaTex, pos.xz * scale);
+  vec4 tz = texture2D(nrmaTex, pos.xy * scale);
+
+  vec2 nxyX = tx.rg * 2.0 - 1.0;
+  vec2 nxyY = ty.rg * 2.0 - 1.0;
+  vec2 nxyZ = tz.rg * 2.0 - 1.0;
+
+  vec3 nx = vec3(0.0, nxyX.y, nxyX.x) + normal;
+  vec3 ny = vec3(nxyY.x, 0.0, nxyY.y) + normal;
+  vec3 nz = vec3(nxyZ.x, nxyZ.y, 0.0) + normal;
+  outNormal = normalize(nx * blend.x + ny * blend.y + nz * blend.z);
+
+  float rough = tx.b * blend.x + ty.b * blend.y + tz.b * blend.z;
+  float ao = tx.a * blend.x + ty.a * blend.y + tz.a * blend.z;
+  return vec2(rough, ao);
+}
+
+// Cook-Torrance GGX specular microfacet distribution
+float dGGX(float NdotH, float roughness) {
+  float a = max(roughness * roughness, 0.002);
+  float a2 = a * a;
+  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+  return a2 / max(3.14159265 * denom * denom, 0.0001);
 }
 
 void main() {
@@ -78,46 +95,18 @@ void main() {
   vec3 blend = pow(abs(N), vec3(5.0));
   blend /= max(dot(blend, vec3(1.0)), 0.0001);
 
+  float distCam = length(uCameraPos - vWorldPos);
   float slope = 1.0 - clamp(N.y, 0.0, 1.0);
   float macroNoise = noise2D(absPos.xz * 0.00085);
   float detailNoise = noise2D(absPos.xz * 0.0065);
-  float fineNoise = noise2D(absPos.xz * 0.028);
+  float fineNoise = distCam < 1800.0 ? noise2D(absPos.xz * 0.028) : 0.5;
 
-  // 3-frequency triplanar scales eliminate tiling patterns from 50 ft to 10,000 ft
   float sNear = uTextureScale * 2.4;
   float sMid = uTextureScale * 0.55;
   float sFar = uTextureScale * 0.14;
+  float nearDetailBlend = 1.0 - smoothstep(900.0, 2200.0, distCam);
+  bool sampleNearPbr = distCam < 1350.0;
 
-  vec3 rockCol = mix(
-    sampleTriplanar(uRockAlbedo, absPos, blend, sNear),
-    sampleTriplanar(uRockAlbedo, absPos, blend, sMid),
-    0.50
-  );
-  rockCol = mix(rockCol, sampleTriplanar(uRockAlbedo, absPos, blend, sFar), 0.36);
-
-  vec3 snowCol = mix(
-    sampleTriplanar(uSnowAlbedo, absPos, blend, sNear * 0.8),
-    sampleTriplanar(uSnowAlbedo, absPos, blend, sMid),
-    0.45
-  );
-  vec3 grassCol = mix(
-    sampleTriplanar(uGrassAlbedo, absPos, blend, sNear),
-    sampleTriplanar(uGrassAlbedo, absPos, blend, sFar),
-    0.48
-  );
-  vec3 forestCol = sampleTriplanar(uForestAlbedo, absPos, blend, sMid * 1.4);
-  vec3 sandCol = mix(
-    sampleTriplanar(uSandAlbedo, absPos, blend, sNear * 0.9),
-    sampleTriplanar(uSandAlbedo, absPos, blend, sMid),
-    0.45
-  );
-
-  vec3 rockN = sampleTriplanarNormal(uRockNormal, absPos, N, blend, sMid);
-  vec3 snowN = sampleTriplanarNormal(uSnowNormal, absPos, N, blend, sMid);
-  vec3 grassN = sampleTriplanarNormal(uGrassNormal, absPos, N, blend, sMid);
-  vec3 sandN = sampleTriplanarNormal(uSandNormal, absPos, N, blend, sMid);
-
-  // Biome altitude & slope masks
   float snowHeight = uSnowline + (macroNoise - 0.5) * 210.0 + (detailNoise - 0.5) * 55.0;
   float snowMask = smoothstep(snowHeight - 95.0, snowHeight + 135.0, vElevation);
   snowMask *= 1.0 - smoothstep(0.24, 0.52, slope);
@@ -126,72 +115,130 @@ void main() {
   float alpineTundra = smoothstep(uSnowline * 0.45, uSnowline * 0.95, vElevation);
   float lowForestMask = smoothstep(0.22, 0.78, detailNoise) * (1.0 - snowMask) * (1.0 - cliffMask);
 
-  vec3 baseAlbedo = mix(grassCol, forestCol, lowForestMask * 0.72);
-  baseAlbedo = mix(baseAlbedo, rockCol * vec3(0.92, 0.89, 0.84), alpineTundra * 0.55);
-  vec3 baseNormal = normalize(mix(grassN, rockN, cliffMask));
+  vec3 rockCol = sampleTriplanar(uRockAlbedo, absPos, blend, sMid);
+  if (nearDetailBlend > 0.02) {
+    rockCol = mix(rockCol, sampleTriplanar(uRockAlbedo, absPos, blend, sNear), nearDetailBlend * 0.48);
+  }
+  vec3 rockN = N;
+  vec2 rockRA = vec2(0.84, 1.0);
+  if (sampleNearPbr && (cliffMask > 0.02 || alpineTundra > 0.02 || uIsDesert > 0.5 || uIsCity > 0.5)) {
+    rockRA = sampleTriplanarPBR(uRockNRMA, absPos, N, blend, sMid, rockN);
+  }
+
+  vec3 baseAlbedo = rockCol;
+  vec3 baseNormal = N;
+  float baseRough = 0.82;
+  float baseAo = 1.0;
 
   if (uIsDesert > 0.5) {
+    vec3 sandCol = sampleTriplanar(uSandAlbedo, absPos, blend, sMid);
+    if (nearDetailBlend > 0.02) {
+      sandCol = mix(sandCol, sampleTriplanar(uSandAlbedo, absPos, blend, sNear * 0.9), nearDetailBlend * 0.5);
+    }
+    vec3 sandN = N;
+    vec2 sandRA = vec2(0.76, 1.0);
+    if (sampleNearPbr && cliffMask < 0.98) {
+      sandRA = sampleTriplanarPBR(uSandNRMA, absPos, N, blend, sMid, sandN);
+    }
     vec3 canyonTint = mix(vec3(0.95, 0.72, 0.52), vec3(0.76, 0.43, 0.28), smoothstep(0.16, 0.46, slope));
     float strata = sin(vElevation * 0.20 + macroNoise * 4.8) * 0.14 + 0.94;
     vec3 canyonCliff = rockCol * canyonTint * strata;
-    baseAlbedo = mix(sandCol * vec3(1.12, 0.92, 0.78), canyonCliff, smoothstep(0.16, 0.42, slope));
+    float cMask = smoothstep(0.16, 0.42, slope);
+    baseAlbedo = mix(sandCol * vec3(1.12, 0.92, 0.78), canyonCliff, cMask);
     baseNormal = normalize(mix(sandN, rockN, cliffMask));
+    baseRough = mix(sandRA.x, rockRA.x, cliffMask);
+    baseAo = mix(sandRA.y, rockRA.y, cliffMask);
   } else if (uIsCity > 0.5) {
     vec3 asphalt = rockCol * vec3(0.24, 0.27, 0.32);
     float roadA = smoothstep(0.92, 0.98, abs(sin(absPos.x * 0.012)));
     float roadB = smoothstep(0.92, 0.98, abs(sin(absPos.z * 0.012)));
     float highway = clamp(roadA + roadB, 0.0, 1.0);
     vec3 cityGrid = sampleTriplanar(uFacadeAlbedo, absPos, blend, sMid * 0.9) * 0.5;
-    vec3 streetGlow = vec3(0.95, 0.65, 0.28) * highway * 0.65;
+    vec3 streetGlow = vec3(1.15, 0.78, 0.34) * highway * 0.72;
     baseAlbedo = mix(asphalt, cityGrid * vec3(0.55, 0.68, 0.85), 0.35) + streetGlow;
     baseAlbedo = mix(baseAlbedo, rockCol * 0.65, cliffMask);
+    baseNormal = rockN;
+    baseRough = mix(0.62, rockRA.x, cliffMask);
+    baseAo = rockRA.y;
   } else {
-    // Rich geological rock contrast + sunlit snow ridges
+    vec3 grassCol = sampleTriplanar(uGrassAlbedo, absPos, blend, sFar);
+    if (nearDetailBlend > 0.02 && snowMask < 0.98 && cliffMask < 0.98) {
+      grassCol = mix(grassCol, sampleTriplanar(uGrassAlbedo, absPos, blend, sNear), nearDetailBlend * 0.52);
+    }
+    vec3 grassN = N;
+    vec2 grassRA = vec2(0.84, 1.0);
+    if (sampleNearPbr && snowMask < 0.98 && cliffMask < 0.98) {
+      grassRA = sampleTriplanarPBR(uGrassNRMA, absPos, N, blend, sMid, grassN);
+    }
+
+    baseAlbedo = grassCol;
+    if (lowForestMask > 0.02) {
+      vec3 forestCol = sampleTriplanar(uForestAlbedo, absPos, blend, sMid * 1.4);
+      baseAlbedo = mix(grassCol, forestCol, lowForestMask * 0.72);
+    }
+    baseAlbedo = mix(baseAlbedo, rockCol * vec3(0.92, 0.89, 0.84), alpineTundra * 0.55);
+    baseNormal = normalize(mix(grassN, rockN, cliffMask));
+    baseRough = mix(grassRA.x, rockRA.x, cliffMask);
+    baseAo = mix(grassRA.y, rockRA.y, cliffMask);
+
     float strata = 0.86 + 0.28 * sin(vElevation * 0.09 + macroNoise * 6.0);
     baseAlbedo = mix(baseAlbedo, rockCol * strata, cliffMask);
-    baseAlbedo = mix(baseAlbedo, snowCol, snowMask);
-    baseNormal = normalize(mix(baseNormal, snowN, snowMask * 0.72));
+
+    if (snowMask > 0.01) {
+      vec3 snowCol = sampleTriplanar(uSnowAlbedo, absPos, blend, sMid);
+      if (nearDetailBlend > 0.02) {
+        snowCol = mix(snowCol, sampleTriplanar(uSnowAlbedo, absPos, blend, sNear * 0.8), nearDetailBlend * 0.5);
+      }
+      vec3 snowN = N;
+      vec2 snowRA = vec2(0.68, 1.0);
+      if (sampleNearPbr) {
+        snowRA = sampleTriplanarPBR(uSnowNRMA, absPos, N, blend, sMid, snowN);
+      }
+      baseAlbedo = mix(baseAlbedo, snowCol, snowMask);
+      baseNormal = normalize(mix(baseNormal, snowN, snowMask * 0.72));
+      baseRough = mix(baseRough, snowRA.x, snowMask);
+      baseAo = mix(baseAo, snowRA.y, snowMask);
+    }
   }
 
-  // Hybrid Satellite Ortho + Poly Haven Close-Range Micro-PBR (Strada / MSFS technique)
+  // Hybrid Satellite Ortho + Poly Haven Close-Range Micro-PBR
   if (uHasMacroOrtho > 0.5) {
     vec2 orthoUv = absPos.xz / max(uMacroSpan, 100.0) + 0.5;
     vec3 orthoCol = texture2D(uMacroOrtho, orthoUv).rgb;
     float microLum = max(dot(baseAlbedo, vec3(0.299, 0.587, 0.114)), 0.08);
     vec3 microMod = mix(vec3(1.0), baseAlbedo / mix(microLum, 0.45, 0.35), 0.42);
-    float distCam = length(uCameraPos - vWorldPos);
     float nearPbrWeight = (1.0 - smoothstep(140.0, 1400.0, distCam)) * 0.45 + cliffMask * 0.28;
     vec3 realSurface = mix(orthoCol * microMod, baseAlbedo * (0.52 + orthoCol * 0.78), clamp(nearPbrWeight, 0.0, 0.75));
-    if (uIsDesert < 0.5 && uIsCity < 0.5) {
-      realSurface = mix(realSurface, mix(snowCol, realSurface * 1.12 + snowCol * 0.35, 0.32), snowMask * 0.62);
+    if (uIsDesert < 0.5 && uIsCity < 0.5 && snowMask > 0.01) {
+      realSurface = mix(realSurface, mix(baseAlbedo, realSurface * 1.12 + baseAlbedo * 0.35, 0.32), snowMask * 0.62);
     } else if (uIsCity > 0.5) {
       float cityRoadA = smoothstep(0.92, 0.98, abs(sin(absPos.x * 0.012)));
       float cityRoadB = smoothstep(0.92, 0.98, abs(sin(absPos.z * 0.012)));
       float roadMask = clamp(cityRoadA + cityRoadB, 0.0, 1.0);
-      realSurface = orthoCol * 0.55 + vec3(0.95, 0.68, 0.32) * roadMask * 0.45;
+      realSurface = orthoCol * 0.55 + vec3(1.15, 0.78, 0.38) * roadMask * 0.55;
     }
     float airZone = 1.0 - (1.0 - smoothstep(170.0, 560.0, abs(absPos.x))) * (1.0 - smoothstep(950.0, 1520.0, abs(absPos.z)));
-    vec3 airfieldGround = uIsDesert > 0.5 ? sandCol * vec3(1.08, 0.9, 0.75) : mix(grassCol * 0.85, rockCol * 0.78, 0.35);
-    baseAlbedo = mix(airfieldGround, realSurface, smoothstep(0.0, 0.62, airZone));
+    baseAlbedo = mix(baseAlbedo * 0.86, realSurface, smoothstep(0.0, 0.62, airZone));
   }
 
-  // Micro crag relief
   float microCrag = (fineNoise - 0.5) * 0.32 + (detailNoise - 0.5) * 0.22;
   baseNormal = normalize(baseNormal + vec3(microCrag * 0.42, 0.0, -microCrag * 0.42));
 
-  // Sub-surface alpine blue glacier tint in shaded snow pockets
   if (uIsDesert < 0.5 && uIsCity < 0.5) {
     vec3 iceTint = mix(vec3(0.68, 0.83, 0.98), vec3(1.0), clamp(dot(baseNormal, normalize(uSunDirection)) * 0.65 + 0.35, 0.0, 1.0));
     baseAlbedo = mix(baseAlbedo, baseAlbedo * iceTint, snowMask * 0.52);
   }
 
-  // Shoreline wet darkening
+  // Shoreline wet darkening & rain puddle porosity/gloss
   float wetBand = 1.0 - smoothstep(uWaterLevel - 2.0, uWaterLevel + 24.0, vElevation);
-  baseAlbedo *= mix(1.0, 0.52, wetBand * 0.68);
+  float puddleMask = smoothstep(0.45, 0.72, detailNoise) * (1.0 - smoothstep(0.05, 0.24, slope)) * uRainWetness;
+  float totalWet = max(wetBand * 0.68, puddleMask * 0.85);
+  baseAlbedo *= mix(1.0, 0.54, totalWet);
+  baseRough = clamp(mix(baseRough, 0.14, totalWet), 0.12, 0.98);
+  baseNormal = normalize(mix(baseNormal, N, puddleMask * 0.65));
 
-  // Baked analytical mountain shadow & valley AO + live cloud shadow drift
   float sunShadow = clamp(vTerrainData.x, 0.16, 1.0);
-  float ridgeAO = clamp(vTerrainData.y, 0.32, 1.0);
+  float ridgeAO = clamp(vTerrainData.y, 0.32, 1.0) * mix(0.62, 1.0, baseAo);
   float riverMask = clamp(vTerrainData.z, 0.0, 1.0);
 
   float cShadowNoise = noise2D((absPos.xz + uCloudOffset) * 0.00048);
@@ -204,38 +251,34 @@ void main() {
 
   float NdotL = max(dot(baseNormal, L), 0.0);
   float NdotH = max(dot(baseNormal, H), 0.0);
-  float specPower = mix(24.0, 76.0, max(snowMask, uRainWetness));
-  float specStrength = mix(0.05, 0.32, max(snowMask * 0.75, uRainWetness));
-  vec3 specular = uSunColor * pow(NdotH, specPower) * specStrength * directMask;
+  float NdotV = max(dot(baseNormal, V), 0.001);
+  float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
+  float ggxSpec = dGGX(NdotH, baseRough) * fresnel * mix(0.18, 0.65, max(snowMask * 0.7, totalWet));
+  vec3 specular = uSunColor * ggxSpec * NdotL * directMask;
 
   vec3 skyFill = mix(uAmbientColor * 0.48, uAmbientColor * 1.18, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * ridgeAO;
   vec3 color = baseAlbedo * (skyFill + uSunColor * NdotL * directMask * 1.18) + specular;
 
-  // Flowing alpine / emerald valley river water rendering where riverMask > 0.15
   if (riverMask > 0.08 && uIsDesert < 0.5 && uIsCity < 0.5) {
     vec2 rUv1 = absPos.xz * 0.008 + vec2(0.0, -uTime * 0.045);
     vec2 rUv2 = absPos.xz * 0.019 + vec2(uTime * 0.015, -uTime * 0.068);
     vec3 wn1 = texture2D(uWaveNormal, rUv1).xyz * 2.0 - 1.0;
     vec3 wn2 = texture2D(uWaveNormal, rUv2).xyz * 2.0 - 1.0;
     vec3 rN = normalize(vec3(wn1.x + wn2.x * 0.6, 2.8, wn1.y + wn2.y * 0.6));
-    float fresnel = pow(1.0 - max(dot(rN, V), 0.0), 4.0);
+    float rFresnel = pow(1.0 - max(dot(rN, V), 0.0), 4.0);
     vec3 riverDeep = vec3(0.04, 0.19, 0.25);
     vec3 riverReflect = mix(uFogColor, uAmbientColor * 1.25, 0.45);
     float riverSpec = pow(max(dot(rN, normalize(L + V)), 0.0), 160.0) * 1.9 * directMask;
-    vec3 riverCol = mix(riverDeep, riverReflect, clamp(0.15 + fresnel * 0.8, 0.0, 1.0)) + uSunColor * riverSpec;
-    // Gravel riverbank blend along edges
+    vec3 riverCol = mix(riverDeep, riverReflect, clamp(0.15 + rFresnel * 0.8, 0.0, 1.0)) + uSunColor * riverSpec;
     float bankMix = smoothstep(0.12, 0.55, riverMask);
     color = mix(color, riverCol, bankMix);
   }
 
-  // Valley pooling mist + Rayleigh/Mie distance aerial perspective
+  // Horizon aerial perspective (blends smoothly with post-process volumetric valley fog & god rays)
   float dist = length(uCameraPos - vWorldPos);
-  float valleyMistHeight = exp(-max(vElevation - 20.0, 0.0) * 0.0028);
-  float valleyMist = clamp((1.0 - exp(-dist * 0.00022)) * valleyMistHeight * 0.52, 0.0, 0.65);
-
   float altitudeAtten = exp(-max(vElevation, 0.0) * 0.00042);
-  float distFog = 1.0 - exp(-dist * uFogDensity * (0.42 + 0.58 * altitudeAtten));
-  float totalFog = clamp(max(distFog, valleyMist), 0.0, 0.96);
+  float distFog = 1.0 - exp(-dist * uFogDensity * (0.38 + 0.52 * altitudeAtten));
+  float totalFog = clamp(distFog, 0.0, 0.92);
 
   float sunAlign = pow(max(dot(-V, L), 0.0), 6.0);
   vec3 horizonFog = mix(uFogColor, uSunColor * 0.92 + uFogColor * 0.35, sunAlign * 0.48);
